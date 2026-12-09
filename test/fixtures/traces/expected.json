@@ -1,0 +1,19 @@
+{
+  "_note": "Hand-computed from each trace's millisecond timeline (seconds). Per chunk: wall, agent, wait, human, unobserved; turns; parallelism/subagents where they matter.",
+  "simple": [{ "wall": 36.818, "agent": 9.653, "wait": 0, "human": 27.165, "unobserved": 0, "turns": 3 }],
+  "parallel": [{ "wall": 121.306, "agent": 73.428, "wait": 0, "human": 47.878, "unobserved": 0, "turns": 2 }],
+  "bg-shell": [{ "wall": 98.526, "agent": 7.576, "wait": 90.95, "human": 0, "unobserved": 0, "turns": 2 }],
+  "bg-agent": [{ "wall": 16.91, "agent": 16.91, "wait": 0, "human": 0, "unobserved": 0, "turns": 1, "parallelism": 0.997, "subagents": 1 }],
+  "approval": [{ "wall": 39.332, "agent": 9.233, "wait": 0, "human": 30.099, "unobserved": 0, "turns": 1 }],
+  "ask": [{ "wall": 109.873, "agent": 6.125, "wait": 0, "human": 103.748, "unobserved": 0, "turns": 1 }],
+  "overnight": [
+    { "wall": 0.009, "agent": 0.009, "wait": 0, "human": 0, "unobserved": 0, "turns": 1 },
+    { "wall": 4.875, "agent": 4.871, "wait": 0, "human": 0.004, "unobserved": 0, "turns": 2 }
+  ],
+  "open-step": [{ "wall": 40.565, "agent": 11.842, "wait": 0, "human": 28.723, "unobserved": 0, "turns": 2 }],
+  "branch": [
+    { "wall": 6.686, "agent": 6.686, "wait": 0, "human": 0, "unobserved": 0, "turns": 1 },
+    { "wall": 6.551, "agent": 6.551, "wait": 0, "human": 0, "unobserved": 0, "turns": 1 }
+  ],
+  "long-wait": [{ "wall": 3018.669, "agent": 136.758, "wait": 2862.365, "human": 19.546, "unobserved": 0, "turns": 3 }]
+}
