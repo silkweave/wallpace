@@ -4,9 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultConfig } from "../src/config.ts";
 import { ingest } from "../src/ingest.ts";
+import { parseRules } from "../src/rules/engine.ts";
 import { Store } from "../src/store/db.ts";
 import { checkRow } from "../src/store/schema.ts";
-import { sec, Trace } from "./helpers.ts";
+import { min, sec, Trace } from "./helpers.ts";
 
 let dir: string;
 let cfg: ReturnType<typeof defaultConfig>;
@@ -75,6 +76,33 @@ describe("ingest", () => {
   });
 });
 
+describe("issue-time labels", () => {
+  const rulesA = parseRules(`ignore: ['^/clear$']\nrules:\n  - { id: fix, kind: bugfix, any: ['\\bfix\\b'] }\n  - { id: add, kind: feature, any: ['\\badd\\b'] }`);
+  const rulesB = parseRules(`rules:\n  - { id: fix2, kind: refactor, any: ['\\bfix\\b'] }`);
+
+  test("a chunk takes the label of its first task prompt, and its first main model", () => {
+    const path = join(cfg.transcripts, "-work-project", "s1.jsonl");
+    writeFileSync(path, new Trace("s1").prompt(0, "/clear").prompt(sec(1), "fix the parser").say(sec(10)).prompt(sec(20), "now add a flag").say(sec(30))
+      .notification(min(60), "t9").say(min(61)).jsonl());
+    ingest(store, cfg, undefined, rulesA);
+    const [first, second] = chunkRows();
+    expect(first).toMatchObject({ kind: "bugfix", size: "S", model: "claude-opus-5-5" });
+    expect(JSON.parse(first.features)).toEqual({ fix: 1, "len.S": 1 });
+    // started by a notification: no task prompt, no forecast key
+    expect(second).toMatchObject({ kind: null, size: null, features: null });
+  });
+
+  test("changing the rules rebuilds the index from transcripts", () => {
+    writeFileSync(join(cfg.transcripts, "-work-project", "s1.jsonl"), new Trace("s1").prompt(0, "fix it").say(sec(10)).jsonl());
+    ingest(store, cfg, undefined, rulesA);
+    expect(chunkRows()[0].kind).toBe("bugfix");
+    expect(ingest(store, cfg, undefined, rulesA).changed).toBe(0);
+    expect(ingest(store, cfg, undefined, rulesB).changed).toBe(1);
+    expect(chunkRows()[0].kind).toBe("refactor");
+    expect(store.getMeta("rule_version")).toBe(rulesB.version);
+  });
+});
+
 describe("privacy", () => {
   test("allowlist rejects unknown columns and free text", () => {
     expect(() => checkRow("records", { prompt: "hello" })).toThrow("not in allowlist");
@@ -111,6 +139,8 @@ describe("privacy", () => {
 
     const stats = ingest(store, cfg);
     expect(stats.chunks).toBeGreaterThan(0);
+    // the prompt was classified (so its text went through the rules engine) and only the label was kept
+    expect(chunkRows()[0].kind).toBe("bugfix");
     store.close();
     for (const f of readdirSync(cfg.home)) {
       const bytes = readFileSync(join(cfg.home, f));

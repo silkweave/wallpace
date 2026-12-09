@@ -2,7 +2,8 @@ import { Glob } from "bun";
 import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { chunkSession, markConcurrency, type Chunk, type SessionData } from "./clocks/chunks.ts";
-import type { Config } from "./config.ts";
+import { loadRules, type Config } from "./config.ts";
+import type { Label, Ruleset } from "./rules/engine.ts";
 import type { Store } from "./store/db.ts";
 import type { Fact, MessageFact, RecordFact, StepEndFact, StepFact } from "./transcript/facts.ts";
 import { normalize, skipLine } from "./transcript/normalize.ts";
@@ -51,8 +52,13 @@ export interface IngestStats { files: number; changed: number; reset: number; by
  * Incremental, lazy ingest. Per file the cursor is (identity, offset of the last complete line, head hash);
  * a replaced or truncated file is dropped and re-read. Sessions touched by new facts are re-chunked.
  */
-export function ingest(store: Store, cfg: Config, files = listTranscripts(cfg.transcripts)): IngestStats {
+export function ingest(store: Store, cfg: Config, files = listTranscripts(cfg.transcripts), rules: Ruleset = loadRules(cfg)): IngestStats {
   const db = store.db;
+  // Labels come from prompt text, which is never stored: new rules mean re-reading every transcript.
+  if (store.getMeta("rule_version") !== rules.version) {
+    store.reset();
+    store.setMeta("rule_version", rules.version);
+  }
   const stats: IngestStats = { files: files.length, changed: 0, reset: 0, bytes: 0, lines: 0, badLines: 0, sessions: 0, chunks: 0 };
   const touched = new Set<string>();
   const getCursor = db.query<Cursor, [string]>("SELECT file_id, dev, ino, size, offset, head_hash FROM files WHERE path_hash = ?");
@@ -89,7 +95,7 @@ export function ingest(store: Store, cfg: Config, files = listTranscripts(cfg.tr
         if (skipLine(line)) continue;
         let raw: unknown;
         try { raw = JSON.parse(line); } catch { stats.badLines++; continue; }
-        for (const fact of normalize(raw, { agentId: file.agentId })) {
+        for (const fact of normalize(raw, { agentId: file.agentId, rules })) {
           if (fact.t === "record") {
             if (seen.has(fact.uuid)) continue;
             seen.add(fact.uuid);
@@ -110,10 +116,16 @@ export function ingest(store: Store, cfg: Config, files = listTranscripts(cfg.tr
   return stats;
 }
 
+const featureMap = (features: string[] | null) => (features ? Object.fromEntries(features.map((f) => [f, 1])) : null);
+
+function labelCols(label: Label | null) {
+  return { issue_kind: label?.kind ?? null, issue_size: label?.size ?? null, issue_features: featureMap(label?.features ?? null) };
+}
+
 function writeFact(store: Store, fileId: number, f: Fact): void {
   switch (f.t) {
     case "record":
-      return store.insert("records", { file_id: fileId, session_id: f.sessionId, agent_id: f.agentId, ts: f.ts, kind: f.kind, origin: f.origin, branch_hash: f.branchHash, project_hash: f.projectHash });
+      return store.insert("records", { file_id: fileId, session_id: f.sessionId, agent_id: f.agentId, ts: f.ts, kind: f.kind, origin: f.origin, branch_hash: f.branchHash, project_hash: f.projectHash, ...labelCols(f.label) });
     case "step":
       return store.insert("steps", { file_id: fileId, session_id: f.sessionId, agent_id: f.agentId, tool_use_id: f.toolUseId, ts: f.ts, name: f.name, category: f.category, background: f.background });
     case "step_end":
@@ -137,6 +149,7 @@ export function loadSession(store: Store, sessionId: string): SessionData {
   const db = store.db;
   const records = db.query<any, [string]>("SELECT * FROM records WHERE session_id = ?").all(sessionId).map((r): RecordFact => ({
     t: "record", sessionId, agentId: r.agent_id, uuid: "", ts: r.ts, kind: r.kind, origin: r.origin, branchHash: r.branch_hash, projectHash: r.project_hash,
+    label: r.issue_kind ? { kind: r.issue_kind, size: r.issue_size, features: Object.keys(JSON.parse(r.issue_features ?? "{}")) } : null,
   }));
   const steps = db.query<any, [string]>("SELECT * FROM steps WHERE session_id = ?").all(sessionId).map((s): StepFact => ({
     t: "step", sessionId, agentId: s.agent_id, toolUseId: s.tool_use_id, ts: s.ts, name: s.name, category: s.category, background: s.background === 1,
@@ -157,6 +170,7 @@ function chunkRow(c: Chunk): Record<string, unknown> {
     wall_engaged: c.wallEngaged, agent_work: c.agentWork, external_wait: c.externalWait, human_in_loop: c.humanInLoop, unobserved: c.unobserved,
     agent_summed: c.agentSummed, parallelism: c.parallelism, turns: c.turns, human_prompts: c.humanPrompts, subagents: c.subagents,
     steps: c.steps, step_time: c.stepTime, tokens: c.tokens, concurrent_sessions: c.concurrentSessions, concurrency_avg: c.concurrencyAvg,
+    kind: c.kind, size: c.size, features: featureMap(c.features), model: c.model,
   };
 }
 

@@ -2,6 +2,7 @@ import { ID_RE } from "../store/schema.ts";
 import { shortHash } from "../util/hash.ts";
 import { categorizeTool } from "./categorize.ts";
 import type { Fact, Origin } from "./facts.ts";
+import { classify, type Ruleset } from "../rules/engine.ts";
 
 /** Record types we read. Everything else (api-request*, latches, snapshots, ...) is skipped unparsed when possible. */
 const WANTED = new Set(["user", "assistant", "system", "cost-state"]);
@@ -30,6 +31,8 @@ function origin(r: any): Origin | null {
 /** Model ids as baseline keys: drop the snapshot date and the context-window suffix ("claude-x-4-5-20251001", "claude-x[1m]"). */
 export const canonicalModel = (model: string): string => model.replace(/\[\w+\]$/, "").replace(/-\d{8}$/, "");
 
+type RecordLabel = Extract<Fact, { t: "record" }>["label"];
+
 const NOTIFY_TOOL_USE = /<tool-use-id>([\w-]{1,128})<\/tool-use-id>/;
 
 function textOf(content: unknown): string {
@@ -38,8 +41,15 @@ function textOf(content: unknown): string {
   return "";
 }
 
-/** Turn one parsed transcript record into zero or more facts. `ctx.agentId` overrides for sub-agent files. */
-export function normalize(r: any, ctx: { agentId: string | null }): Fact[] {
+export interface NormalizeContext {
+  /** Overrides the record's agent id for sub-agent files. */
+  agentId: string | null;
+  /** Labels human and peer prompts from their text (transiently). Without rules, prompts carry no label. */
+  rules?: Ruleset;
+}
+
+/** Turn one parsed transcript record into zero or more facts. */
+export function normalize(r: any, ctx: NormalizeContext): Fact[] {
   if (!r || typeof r !== "object") return [];
   const sessionId = id(r.sessionId);
   if (!sessionId) return [];
@@ -60,11 +70,11 @@ export function normalize(r: any, ctx: { agentId: string | null }): Fact[] {
   if (!Number.isFinite(ts) || !uuid) return [];
   const agentId = ctx.agentId ?? (r.isSidechain ? id(r.agentId) : null);
   const facts: Fact[] = [];
-  const record = (kind: "prompt" | "activity", o: Origin | null) => {
+  const record = (kind: "prompt" | "activity", o: Origin | null, label: RecordLabel = null) => {
     const prompt = kind === "prompt";
     const branchHash = prompt && str(r.gitBranch) ? shortHash(r.gitBranch) : null;
     const projectHash = prompt && str(r.cwd) ? shortHash(r.cwd) : null;
-    facts.push({ t: "record", sessionId, agentId, uuid, ts, kind, origin: o, branchHash, projectHash });
+    facts.push({ t: "record", sessionId, agentId, uuid, ts, kind, origin: o, branchHash, projectHash, label });
   };
 
   if (r.type === "assistant") {
@@ -111,7 +121,8 @@ export function normalize(r: any, ctx: { agentId: string | null }): Fact[] {
     }
     if (agentId) { record("activity", null); return facts; }
     const o = origin(r);
-    record(o ? "prompt" : "activity", o);
+    const label = ctx.rules && (o === "human" || o === "peer") ? classify(textOf(content), ctx.rules) : null;
+    record(o ? "prompt" : "activity", o, label);
     if (o === "notification") {
       const match = NOTIFY_TOOL_USE.exec(textOf(content));
       if (match?.[1]) facts.push({ t: "step_end", sessionId, toolUseId: match[1], ts, kind: "notify", isError: false, approval: false, async: false });

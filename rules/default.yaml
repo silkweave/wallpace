@@ -1,0 +1,75 @@
+# wallpace default rules. Copy to ~/.wallpace/rules.yaml to customize (it replaces this file).
+#
+# Each rule matches the first task prompt of a chunk (case-insensitive JS RegExp, input capped at 500 chars).
+# Kind and size are each the highest summed weight over matched rules; ties go to the earlier rule.
+# Without a size rule, size comes from prompt length (size_by_length). Patterns are linted: no nested
+# quantifiers, backreferences or lookbehind.
+
+size_by_length: { M: 200, L: 1200 }
+
+# Prompts that carry no task. The chunk's issue prompt is the first prompt not matched here.
+ignore:
+  - '^\s*<command-name>/(clear|compact|model|mcp|config|login|logout|effort|usage|copy|plugin|reload-plugins|reload-skills|status|resume|exit|cost|context|help|fast|theme|permissions|memory|doctor)<'
+  - '^\s*<local-command-'
+  - '^\s*Caveat: the messages below'
+
+rules:
+  # chore first: wrap-ups and stand-by prompts would otherwise match other kinds by vocabulary
+  - id: chore.wrapup
+    kind: chore
+    weight: 3
+    any: ['<command-name>/dev:wrapup<', '\bwrap ?up\b']
+  - id: chore.standby
+    kind: chore
+    weight: 3
+    size: S
+    any: ['\bstand by\b', '\bdo nothing until\b']
+  - id: chore.commit
+    kind: chore
+    any: ['\b(commit|bump|tidy|housekeeping|update (the )?deps|dependency updates?)\b']
+
+  - id: bugfix.words
+    kind: bugfix
+    any:
+      - '\b(fix|fixes|fixing|bug|bugs|broken|breaks|crash\w*|regression|incident|hangs?|stuck|glitch\w*)\b'
+      - '\b(fails?|failing|failed|error|errors|exception)\b'
+      - "\\b(doesn'?t|does not|isn'?t|is not|not) work(ing)?\\b"
+  - id: feature.words
+    kind: feature
+    any:
+      - '\b(add|adding|implement\w*|build|create|introduce|integrate|scaffold|support for|new (feature|page|command|tool|screen|endpoint))\b'
+      - "\\b(i'?d like (to have|a|an)|we need|let'?s make)\\b"
+  - id: refactor.words
+    kind: refactor
+    weight: 1.5
+    any: ['\b(refactor\w*|clean ?up|restructure|simplif\w*|rename|consolidate|dedupe|reorgani[sz]\w*|migrat\w*|extract)\b']
+  - id: test.words
+    kind: test
+    any: ['\b(tests?|testing|coverage|e2e|spec|specs|fixtures?|flaky|smoke)\b']
+  - id: docs.words
+    kind: docs
+    any: ['\b(docs?|documentation|readme|changelog|write[- ]?up|blog post|article|guide|copy ?edit\w*)\b']
+  - id: ops.words
+    kind: ops
+    any:
+      - '\b(deploy\w*|release|publish\w*|ci|pipeline|infra\w*|docker|tailscale|dns|domain|ssl|certs?|backup|restart|server|hosting)\b'
+      - '\b(install\w*|upgrade|configure|set ?up|setup|env vars?|credentials?|permissions?)\b'
+  - id: research.words
+    kind: research
+    any:
+      - '\b(research|investigate|explore|audit|compare|analy[sz]e|review|look into|evaluate|brainstorm|spike|options|plan|design|proposal)\b'
+      - "\\b(why does|how does|how do|what is|what's|can you explain)\\b"
+  - id: research.question
+    kind: research
+    weight: 0.5
+    any: ['\?\s*$']
+
+  - id: size.small
+    size: S
+    any: ['\b(quick|quickly|small|tiny|typo|minor|one[- ]liner|simple|trivial)\b']
+  - id: size.continue
+    size: L
+    any: ['\bcontinue with\b', 'NEXT-SESSION', '\bimplement the plan\b']
+  - id: size.large
+    size: L
+    any: ['\b(phase|milestone|end[- ]to[- ]end|rewrite|overhaul|whole|entire|all of the|from scratch)\b', '\bP\d\b']

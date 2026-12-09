@@ -2,21 +2,24 @@
 
 Plugin (Claude Code first, portable to other agent harnesses) that helps agents make evidence-based estimates. Agents log estimate vs. actual (wall time, active time, tokens, parallelism, waiting) per task type. Future estimates are grounded in that history instead of a prompt.
 
-**Status:** pilot P1 done (transcript core + clocks). Next: P2 (rules, size tier, Day-1 backtest). Plan: `_docs/plans/design-v1.md`.
+**Status:** pilot P2 done (rules, issue-time labels, baseline, backtest); Gate 1 partially passed; baseline key switched to (kind, opener, model). Next: P3 (estimate skill, receipts). Gate 1 results: `_docs/research/gate1-backtest.md`. Plan: `_docs/plans/design-v1.md`.
 
 ## Layout
 
 - `docs/` — public-facing documentation only.
 - `_docs/` — internal maintenance docs: `NEXT-SESSION.md`, spikes, plans, research notes.
   - `_docs/plans/design-v1.md` — **the approved plan** (v0 kept for history).
-  - `_docs/research/` — `prior-art.md`, `capture-spike.md`.
+  - `_docs/research/` — `prior-art.md`, `capture-spike.md`, `gate1-backtest.md`.
   - `_docs/reviews/` — adversarial reviews of v0 and the response.
 - `src/` — core (Bun + TypeScript 7):
   - `transcript/` — `normalize.ts` (record → facts, known fields only), `categorize.ts` (tool/command → category), `facts.ts`.
   - `clocks/chunks.ts` — chunk segmentation + clocks (pure; the heart of P1).
   - `store/` — `schema.ts` (**persisted-field allowlist**, every insert is checked), `db.ts` (SQLite index, rebuilt on `SCHEMA_VERSION` bump).
-  - `ingest.ts` — incremental transcript ingest + rechunk; `cli.ts` — `wallpace ingest | chunks [n]`.
-- `test/` — trap tests (`clocks.test.ts`), store/leak tests (`ingest.test.ts`), 10 hand-verified real traces (`traces.test.ts`, `fixtures/traces/`).
+  - `rules/` — `engine.ts` (pure: rules YAML → kind + S/M/L + matched rule ids), `lint.ts` (pattern linter).
+  - `baseline.ts` — units, quantile groups, hierarchical lookup; `backtest.ts` — chronological session-grouped folds, estimators, log pinball.
+  - `ingest.ts` — incremental transcript ingest + rechunk (prompts labelled in memory; a rules change rebuilds the index); `cli.ts` — `wallpace ingest | chunks [n] | classify | baseline | backtest`.
+- `rules/default.yaml` — shipped rules; `~/.wallpace/rules.yaml` (or `WALLPACE_RULES`) replaces it.
+- `test/` — trap tests (`clocks.test.ts`), store/leak/label tests (`ingest.test.ts`), `rules.test.ts`, `baseline.test.ts`, 10 hand-verified real traces (`traces.test.ts`, `fixtures/traces/`).
 - `scripts/make-fixture.ts` — sanitize a real session into a committed fixture (no text, ids remapped); `scripts/timeline.ts` — print a fixture as a ms timeline.
 
 ## Goals
@@ -34,11 +37,13 @@ Plugin (Claude Code first, portable to other agent harnesses) that helps agents 
 - Optional Claude Code mod (UI: band / status line / panel) on top of the core.
 - Capture transcript-first; silent hooks (no stdout) arrive with the statusLine mod (M2).
 - 2026-12-09: design-v1 approved: chunks + explicit receipts as units, `wall_engaged` primary clock, `(kind, size, model)` baselines, auto-close receipts with lazy reconciliation, paired scoring (no RCT), issue-time features only. Pilot P1-P3 ≈ 5-6.5 session hours.
+- 2026-12-09: After Gate 1 + WP-Neon review: baseline key `(kind, opener, model)` → `(kind, opener)` → `kind` → pooled on chunks ≥ 60 s; prompt-derived size dropped from the key (agent-judged size stays on receipts); receipts carry `predicted_human_prompts`; P3 builds receipts first.
 
 ## Conventions
 
 - Never persist prompt text, tool inputs/outputs or raw paths. New stored fields go through `src/store/schema.ts`; the leak test must stay green.
-- Use `WALLPACE_HOME` / `WALLPACE_TRANSCRIPTS` to point at a scratch store when experimenting.
+- Use `WALLPACE_HOME` / `WALLPACE_TRANSCRIPTS` / `WALLPACE_RULES` to point at a scratch store when experimenting.
+- Prompt text may be read only transiently (rules engine); only labels and rule ids are stored. Rule ids come from the rules file, never from text.
 
 - Instruction file is `AGENTS.md` only. Do not create `CLAUDE.md`.
 - Start each session by reading `_docs/NEXT-SESSION.md`; update it at wrapup.

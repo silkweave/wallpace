@@ -1,4 +1,5 @@
 import type { Category, Config } from "../config.ts";
+import type { Kind, Size } from "../rules/engine.ts";
 import type { MessageFact, RecordFact, StepEndFact, StepFact } from "../transcript/facts.ts";
 import { bridge, clip, type Interval, type IntervalSet, normalize, subtract, total, union } from "../util/intervals.ts";
 
@@ -35,6 +36,14 @@ export interface Chunk {
   steps: Partial<Record<Category, number>>;
   stepTime: Partial<Record<Category, number>>;
   tokens: Record<string, TokenTotals>;
+  /**
+   * Issue-time forecast key: label of the chunk's first labelled prompt (human or peer; harness commands
+   * are unlabelled) and the model of the chunk's first main-stream message. Null when no prompt carries a task.
+   */
+  kind: Kind | null;
+  size: Size | null;
+  features: string[] | null;
+  model: string | null;
   /** Filled in globally after all sessions are chunked. */
   concurrentSessions: number;
   concurrencyAvg: number;
@@ -183,6 +192,9 @@ export function chunkSession(data: SessionData, cfg: Pick<Config, "idleCapMs" | 
     }
     const prompts = main.filter((r) => r.kind === "prompt" && inWindow(r.ts));
     const agentUnion = total(agentAll);
+    const label = prompts.find((r) => r.label)?.label ?? null;
+    let firstMain: MessageFact | null = null;
+    for (const m of lastMessage.values()) if (m.agentId === null && inWindow(m.ts) && (!firstMain || m.ts < firstMain.ts)) firstMain = m;
     return {
       sessionId: data.sessionId, index, start: s, end: e,
       projectHash: prompts[0]?.projectHash ?? firstPrompt?.projectHash ?? null,
@@ -194,6 +206,7 @@ export function chunkSession(data: SessionData, cfg: Pick<Config, "idleCapMs" | 
       turns: prompts.length,
       humanPrompts: prompts.filter((r) => r.origin === "human").length,
       subagents, steps: stepCounts, stepTime, tokens,
+      kind: label?.kind ?? null, size: label?.size ?? null, features: label?.features ?? null, model: firstMain?.model ?? null,
       concurrentSessions: 0, concurrencyAvg: 0,
     };
   });

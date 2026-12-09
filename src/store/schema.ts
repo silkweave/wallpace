@@ -3,6 +3,8 @@
  * `checkRow` rejects anything else. Kinds never admit free text: ids, hashes, enums, numbers, and JSON
  * maps of id-like keys to numbers. Prompt text, tool inputs/outputs and raw paths have no column to go to.
  */
+import { KINDS, SIZES } from "../rules/engine.ts";
+
 export type ColumnKind = "id" | "hash" | "int" | "real" | "bool" | "enum" | "counts";
 
 export interface Column { kind: ColumnKind; values?: readonly string[]; nullable?: boolean }
@@ -16,12 +18,16 @@ const real = { kind: "real" } as const;
 const bool = { kind: "bool" } as const;
 const counts = { kind: "counts" } as const;
 const en = (...values: string[]): Column => ({ kind: "enum", values });
+const enN = (...values: string[]): Column => ({ kind: "enum", values, nullable: true });
+const countsN = { kind: "counts", nullable: true } as const;
+const KIND_VALUES = [...KINDS, "unclassified"];
 
 export const SCHEMA = {
   files: { path_hash: hash, dev: int, ino: int, size: int, offset: int, head_hash: hash, agent_id: idN },
   records: {
     file_id: int, session_id: id, agent_id: idN, ts: int, kind: en("prompt", "activity"),
     origin: { ...en("human", "notification", "peer", "system"), nullable: true }, branch_hash: hashN, project_hash: hashN,
+    issue_kind: enN(...KIND_VALUES), issue_size: enN(...SIZES), issue_features: countsN,
   },
   steps: { file_id: int, session_id: id, agent_id: idN, tool_use_id: id, ts: int, name: id, category: id, background: bool },
   step_ends: { file_id: int, session_id: id, tool_use_id: id, ts: int, kind: en("result", "notify"), is_error: bool, approval: bool, async: bool },
@@ -35,7 +41,9 @@ export const SCHEMA = {
     wall_engaged: int, agent_work: int, external_wait: int, human_in_loop: int, unobserved: int,
     agent_summed: int, parallelism: real, turns: int, human_prompts: int, subagents: int,
     steps: counts, step_time: counts, tokens: counts, concurrent_sessions: int, concurrency_avg: real,
+    kind: enN(...KIND_VALUES), size: enN(...SIZES), features: countsN, model: idN,
   },
+  meta: { key: id, value: id },
 } as const satisfies Record<string, Record<string, Column>>;
 
 export type Table = keyof typeof SCHEMA;

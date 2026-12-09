@@ -1,4 +1,5 @@
 import type { Category } from "../config.ts";
+import type { Label } from "../rules/engine.ts";
 
 /**
  * Facts are the only thing extracted from transcripts. They hold timestamps, ids, enums, hashes and counts:
@@ -20,6 +21,8 @@ export interface RecordFact {
   /** Set on prompts only (turn boundaries are where branch and project matter). */
   branchHash: string | null;
   projectHash: string | null;
+  /** Issue-time label from the prompt text (human and peer prompts only); the text itself is dropped. */
+  label: Label | null;
 }
 
 export interface StepFact {
