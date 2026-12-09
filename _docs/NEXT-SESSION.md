@@ -1,25 +1,27 @@
 # Next session
 
-## State
-- Project name decided: **wallpace** (2026-12-09). Repo initialized on `main`, one scaffold commit, no remote, no code.
-- The folder is still named `agentiming`; the user renames it to `wallpace` after wrapup. Update any absolute paths afterwards (Claude project memory is keyed by path).
-- Phase: research and discussion. No implementation.
+## State (2026-12-09)
+- Folder renamed to `wallpace`; Claude memory now keyed by `/Users/atomic/projects/ai/wallpace`.
+- **Design approved: `_docs/plans/design-v1.md`.** Read it first; it is the plan.
+- Research done: `_docs/research/prior-art.md` (agentpace is the closest competitor; claude-eta injects tokens per prompt), `_docs/research/capture-spike.md` (transcripts give ~all actuals at zero cost; hooks fire live, ~10 ms, silent).
+- Reviews: `_docs/reviews/design-v0-review.md` (WP-Review), `design-v0-review-2.md` (WP-Neon, approved), `design-v0-response.md`.
+- No code, no remote. `.workerdeck.json` is untracked (WorkerDeck's file; left alone).
 
-## Name availability (checked 2026-12-09, registry lookups)
-Free: npm package `wallpace`, GitHub user/org `wallpace`, wallpace.com / .io / .dev.
-Not verified: npm org/scope `@wallpace` (npmjs.com blocks automated checks), trademarks.
-**Action: reserve these early** (GitHub org, npm org/package placeholder, domains).
+## Next: pilot phase P1 (≈ 2-2.5 session hours)
+1. M0 scaffold: Bun + TypeScript 7; confirm `bun test` + `tsgo --noEmit` work together before adding lint/format. Update the AGENTS.md wrapup config (check/test commands) once code exists.
+2. Incremental transcript parser for `~/.claude/projects/**` (file identity + last complete record cursor; known fields only).
+3. Chunk segmentation (idle gap > 15 min or `gitBranch` change).
+4. Clocks: `wall_engaged` + overlap-safe `agent_work` / `external_wait` / `human_in_loop` / `unobserved`, `concurrent_sessions`.
+5. Fixtures: 10 hand-verified traces + traps (parallel tool calls, background tasks, approvals, overnight pause, missing Stop), `cost-state` token reconciliation.
+6. Field allowlist + one leak test.
+Exit: clocks match hand-timed traces; full backfill runs cleanly.
 
-## Open items
-1. Reserve the name: GitHub org, npm org, domains (`.com`, `.io`, `.dev`).
-2. Research prior art: reference-class forecasting, planning-fallacy literature, METR time-horizon studies, existing agent time/token trackers.
-3. Check what Claude Code already exposes as actuals: transcript JSONL `usage` entries, hooks (session start/stop, subagent start/stop, tool pre/post), timestamps.
-4. Data model: task, subtask, estimate, actual. Separate active time, waiting time (test suites, deploys, CI, external systems) and parallel wall time vs. summed agent time.
-5. Storage: JSONL vs SQLite; per-project vs global store.
-6. Capture method: hooks, transcript parsing, or explicit agent calls.
-7. Delivery of the baseline to agents: Skill plus CLI/MCP tool; portability beyond Claude Code.
-8. Why prompts alone fail (agents estimate 10x to 50x too high): test whether evidence-grounded baselines actually fix it.
+Then P2 (rules, size tier, Day-1 backtest = Gate 1), P3 (estimate skill, receipts, calibrate), M2 (hooks + statusLine mod).
 
-## Notes
-- Estimate work in session hours, not engineer days (global rules).
-- Wrapup config in `AGENTS.md` is set for a no-code repo; revisit once there is code and a remote.
+## Still open
+- Reserve the name: GitHub org `wallpace`, npm org/package, domains (.com/.io/.dev). Needs Toby.
+- Throwaway spike scripts live in `/tmp/wallpace-spike/` (profile/analyze/subagents/probe.ts); reuse ideas, not code. /tmp may be cleared.
+
+## Team notes
+- WP-Review (Codex) and WP-Neon (Gemini) are peer reviewers. **Involve WP-Neon only with Toby's approval.**
+- Estimate in session hours (global rules).
