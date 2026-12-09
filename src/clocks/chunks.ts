@@ -1,7 +1,7 @@
 import type { Category, Config } from "../config.ts";
 import type { Kind, Size } from "../rules/engine.ts";
 import type { MessageFact, RecordFact, StepEndFact, StepFact } from "../transcript/facts.ts";
-import { bridge, clip, type Interval, type IntervalSet, normalize, subtract, total, union } from "../util/intervals.ts";
+import { bridge, intersect, type Interval, type IntervalSet, normalize, subtract, total, union } from "../util/intervals.ts";
 
 export interface SessionData {
   sessionId: string;
@@ -94,10 +94,39 @@ function mainTurns(main: RecordFact[]): Turn[] {
 
 const add = <K extends string>(o: Partial<Record<K, number>>, k: K, v: number) => { o[k] = (o[k] ?? 0) + v; };
 
-export function chunkSession(data: SessionData, cfg: Pick<Config, "idleCapMs" | "waitCategories">): Chunk[] {
+export type ClockConfig = Pick<Config, "idleCapMs" | "waitCategories">;
+
+export function chunkSession(data: SessionData, cfg: ClockConfig): Chunk[] {
+  const a = analyzeSession(data, cfg);
+  if (!a) return [];
+  // Each timestamp belongs to the last window starting at or before it (stragglers in idle gaps attach backwards).
+  const windowOf = (ts: number): number => {
+    let lo = 0, hi = a.windows.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (a.windows[mid]![0] <= ts) lo = mid; else hi = mid - 1; }
+    return lo;
+  };
+  return a.windows.map(([s, e], index) => ({ ...a.measure(s, e, (ts) => windowOf(ts) === index), index }));
+}
+
+/**
+ * Clocks for an arbitrary window [s, e] of one session (e.g. a receipt), counting only engaged time inside it.
+ * Events are attributed by timestamp within [s, e]. Returns null for a session without records.
+ */
+export function measureWindow(data: SessionData, cfg: ClockConfig, s: number, e: number): Chunk | null {
+  const a = analyzeSession(data, cfg);
+  return a ? a.measure(s, e, (ts) => ts >= s && ts <= e) : null;
+}
+
+interface Analysis {
+  /** Chunk windows: contiguous engaged spans split at branch changes, plus lone prompts. */
+  windows: Interval[];
+  measure(s: number, e: number, inWindow: (ts: number) => boolean): Chunk;
+}
+
+function analyzeSession(data: SessionData, cfg: ClockConfig): Analysis | null {
   const cap = cfg.idleCapMs;
   const records = [...data.records].sort((a, b) => a.ts - b.ts);
-  if (records.length === 0) return [];
+  if (records.length === 0) return null;
   const main = records.filter((r) => r.agentId === null);
   const byAgent = new Map<string, number[]>();
   for (const r of records) if (r.agentId !== null) byAgent.set(r.agentId, [...(byAgent.get(r.agentId) ?? []), r.ts]);
@@ -155,27 +184,22 @@ export function chunkSession(data: SessionData, cfg: Pick<Config, "idleCapMs" | 
   const allSub = union(...subActive.values());
   const firstPrompt = main.find((r) => r.kind === "prompt");
 
-  // Each timestamp belongs to the last window starting at or before it (stragglers in idle gaps attach backwards).
-  const windowOf = (ts: number): number => {
-    let lo = 0, hi = windows.length - 1;
-    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (windows[mid]![0] <= ts) lo = mid; else hi = mid - 1; }
-    return lo;
-  };
-
-  return windows.map(([s, e], index): Chunk => {
-    const inWindow = (ts: number) => windowOf(ts) === index;
-    const ext = clip(waitSet, s, e);
-    const mainA = clip(mainActive, s, e);
-    const subA = clip(allSub, s, e);
+  const measure = (s: number, e: number, inWindow: (ts: number) => boolean): Chunk => {
+    // Only engaged time inside the window counts. For a chunk window that is the whole window.
+    const span = intersect(engaged, [[s, e]]);
+    const within = (set: IntervalSet) => intersect(set, span);
+    const ext = within(waitSet);
+    const mainA = within(mainActive);
+    const subA = within(allSub);
     const agentAll = union(mainA, subA);
     const agentA = subtract(agentAll, ext);
-    const human = subtract(clip(union(humanStepSet, humanGaps), s, e), union(ext, agentA));
-    const wall = e - s;
+    const human = subtract(within(union(humanStepSet, humanGaps)), union(ext, agentA));
+    const wall = total(span);
     const externalWait = total(ext), agentWork = total(agentA), humanInLoop = total(human);
-    let agentSummed = total(clip(mainOwn, s, e));
+    let agentSummed = total(within(mainOwn));
     let subagents = 0;
     for (const set of subActive.values()) {
-      const part = total(clip(set, s, e));
+      const part = total(within(set));
       if (part > 0) { agentSummed += part; subagents++; }
     }
     const stepCounts: Chunk["steps"] = {}, stepTime: Chunk["stepTime"] = {};
@@ -196,7 +220,7 @@ export function chunkSession(data: SessionData, cfg: Pick<Config, "idleCapMs" | 
     let firstMain: MessageFact | null = null;
     for (const m of lastMessage.values()) if (m.agentId === null && inWindow(m.ts) && (!firstMain || m.ts < firstMain.ts)) firstMain = m;
     return {
-      sessionId: data.sessionId, index, start: s, end: e,
+      sessionId: data.sessionId, index: 0, start: s, end: e,
       projectHash: prompts[0]?.projectHash ?? firstPrompt?.projectHash ?? null,
       branchHash: prompts[0]?.branchHash ?? firstPrompt?.branchHash ?? null,
       wallEngaged: wall, agentWork, externalWait, humanInLoop,
@@ -209,7 +233,8 @@ export function chunkSession(data: SessionData, cfg: Pick<Config, "idleCapMs" | 
       kind: label?.kind ?? null, size: label?.size ?? null, features: label?.features ?? null, model: firstMain?.model ?? null,
       concurrentSessions: 0, concurrencyAvg: 0,
     };
-  });
+  };
+  return { windows, measure };
 }
 
 export type ConcurrencySpan = Pick<Chunk, "sessionId" | "start" | "end" | "wallEngaged" | "concurrentSessions" | "concurrencyAvg">;

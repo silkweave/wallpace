@@ -48,6 +48,18 @@ export interface NormalizeContext {
   rules?: Ruleset;
 }
 
+/**
+ * The text of a main-stream human or peer prompt, else null. For calibration digests only: the caller shows
+ * it to the user in-session and never stores it.
+ */
+export function promptText(r: any): string | null {
+  if (!r || r.type !== "user" || r.isSidechain) return null;
+  const content = r.message?.content;
+  if (Array.isArray(content) && content.some((c: any) => c?.type === "tool_result")) return null;
+  const o = origin(r);
+  return o === "human" || o === "peer" ? textOf(content) : null;
+}
+
 /** Turn one parsed transcript record into zero or more facts. */
 export function normalize(r: any, ctx: NormalizeContext): Fact[] {
   if (!r || typeof r !== "object") return [];

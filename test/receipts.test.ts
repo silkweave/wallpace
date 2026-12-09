@@ -1,0 +1,119 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { defaultConfig } from "../src/config.ts";
+import { ingest } from "../src/ingest.ts";
+import { appendEvent, issueContext, provisional, readReceipts, scoreReceipts, type Receipt } from "../src/receipts.ts";
+import { parseRules } from "../src/rules/engine.ts";
+import { Store } from "../src/store/db.ts";
+import { min, sec, T0, Trace } from "./helpers.ts";
+
+let dir: string;
+let cfg: ReturnType<typeof defaultConfig>;
+let store: Store;
+const rules = parseRules(`rules:\n  - { id: fix, kind: bugfix, any: ['\\bfix\\b'] }`);
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "wallpace-receipts-"));
+  cfg = defaultConfig({ WALLPACE_HOME: join(dir, "home"), WALLPACE_TRANSCRIPTS: join(dir, "projects") });
+  mkdirSync(join(cfg.transcripts, "-work-project"), { recursive: true });
+  store = new Store(cfg.home);
+});
+
+afterEach(() => {
+  store.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const receipt = (id: string, at: number, over: Partial<Receipt> = {}): Receipt => ({
+  t: "receipt", v: 1, id, issuedAt: T0 + at, sessionId: "s1", scope: "fix the parser", kind: "bugfix", kindSource: "rules",
+  size: "M", opener: "first", model: "claude-opus-5-5", clock: "wall_engaged", unaidedGuess: min(20), predictedHumanPrompts: 2,
+  baseline: { p50: min(10), p80: min(30), n: 50, key: "kind=bugfix", path: ["kind=bugfix"] }, ruleVersion: rules.version, dataCutoff: T0,
+  ...over,
+});
+
+/** Chunk 1: 0 → 10 min (two human prompts). Idle 1 h. Chunk 2: 70 → 75 min. */
+function writeSession(second = true) {
+  const t = new Trace("s1").prompt(0, "fix the parser").say(min(2)).prompt(min(5), "also the lexer").say(min(10));
+  if (second) t.prompt(min(70), "fix the tests").say(min(75));
+  writeFileSync(join(cfg.transcripts, "-work-project", "s1.jsonl"), t.jsonl());
+  ingest(store, cfg, undefined, rules);
+}
+
+describe("receipts", () => {
+  test("window runs from issue time to the end of its chunk; settles after the idle cap", () => {
+    writeSession();
+    appendEvent(cfg, receipt("r-a", min(1)));
+    const states = readReceipts(cfg);
+    const [p] = provisional(store, cfg, states.values(), T0 + min(80));
+    expect(p!.actual).toMatchObject({ start: T0 + min(1), end: T0 + min(10), wallEngaged: min(9), humanPrompts: 1 });
+    expect(p!.settled).toBe(true);
+  });
+
+  test("a receipt stays running while its chunk may continue", () => {
+    writeSession(false);
+    appendEvent(cfg, receipt("r-a", min(1)));
+    expect(provisional(store, cfg, readReceipts(cfg).values(), T0 + min(12))[0]!.settled).toBe(false);
+    expect(provisional(store, cfg, readReceipts(cfg).values(), T0 + min(26))[0]!.settled).toBe(true);
+  });
+
+  test("the next receipt in the session cuts the window", () => {
+    writeSession(false);
+    appendEvent(cfg, receipt("r-a", min(1)));
+    appendEvent(cfg, receipt("r-b", min(4)));
+    const [a, b] = provisional(store, cfg, readReceipts(cfg).values(), T0 + min(12));
+    expect(a!.actual).toMatchObject({ end: T0 + min(4), wallEngaged: min(3) });
+    expect(a!.settled).toBe(true);
+    expect(b!.settled).toBe(false);
+  });
+
+  test("merge extends to the next chunk without counting the idle gap", () => {
+    writeSession();
+    appendEvent(cfg, receipt("r-a", min(1)));
+    appendEvent(cfg, { t: "extend", id: "r-a", at: T0 + min(80) });
+    const [p] = provisional(store, cfg, readReceipts(cfg).values(), T0 + min(100));
+    expect(p!.actual).toMatchObject({ end: T0 + min(75), wallEngaged: min(9) + min(5), humanPrompts: 2 });
+  });
+
+  test("a receipt issued just after its chunk's last record still belongs to it", () => {
+    writeSession(false);
+    appendEvent(cfg, receipt("r-a", min(10) + sec(5)));
+    const [p] = provisional(store, cfg, readReceipts(cfg).values(), T0 + min(11));
+    expect(p!.actual?.end).toBe(T0 + min(10));
+    expect(p!.settled).toBe(false);
+  });
+
+  test("close freezes the receipt; later events are ignored; paired scoring", () => {
+    writeSession();
+    appendEvent(cfg, receipt("r-a", min(1)));
+    appendEvent(cfg, { t: "final", id: "r-a", at: T0 + min(1), finalEstimate: min(9) });
+    const [p] = provisional(store, cfg, readReceipts(cfg).values(), T0 + min(80));
+    appendEvent(cfg, { t: "close", id: "r-a", at: T0 + min(80), status: "done", actual: p!.actual });
+    appendEvent(cfg, { t: "final", id: "r-a", at: T0 + min(81), finalEstimate: min(99) });
+    const st = readReceipts(cfg).get("r-a")!;
+    expect(st.finalEstimate).toBe(min(9));
+    expect(st.closed?.status).toBe("done");
+    const s = scoreReceipts([st]);
+    expect(s.n).toBe(1);
+    expect(s.final).toBeCloseTo(0, 6); // 9m actual vs 9m final
+    expect(s.guess).toBeCloseTo(Math.log(20 / 9), 6);
+    expect(s.baseline).toBeCloseTo(Math.log(10 / 9), 6);
+    expect(s.baselineCover80).toBe(1);
+    expect(s.prompts).toBeCloseTo(Math.log(2), 6); // predicted 2, actual 1
+  });
+
+  test("issue context: opener and model from the session", () => {
+    writeSession();
+    expect(issueContext(store, "s1", T0 + min(3))).toEqual({ opener: "first", model: "claude-opus-5-5" });
+    expect(issueContext(store, "s1", T0 + min(72)).opener).toBe("later");
+    expect(issueContext(store, "nope", T0).opener).toBe("first");
+  });
+
+  test("events are validated before they are written", () => {
+    expect(() => appendEvent(cfg, receipt("r-x", 0, { scope: "two\nlines" }))).toThrow("one line");
+    expect(() => appendEvent(cfg, receipt("r-x", 0, { scope: "x".repeat(121) }))).toThrow("one line");
+    expect(() => appendEvent(cfg, receipt("r-x", 0, { predictedHumanPrompts: 0 }))).toThrow("predicted human prompts");
+    expect(() => appendEvent(cfg, receipt("bad id", 0))).toThrow("id-like");
+  });
+});
