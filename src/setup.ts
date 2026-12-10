@@ -128,13 +128,14 @@ export async function setup(argv: string[], mode: "setup" | "doctor"): Promise<n
     const store = new Store(cfg.home);
     try {
       const rules = loadRules(cfg);
-      const s = ingest(store, cfg, undefined, rules);
+      ingest(store, cfg, undefined, rules);
+      const sessions = store.db.query<{ n: number }, []>("SELECT count(DISTINCT session_id) n FROM chunks").get()?.n ?? 0;
       const { units } = loadUnits(store);
       const b = buildBaseline(units, { ruleVersion: rules.version });
       writeFileSync(join(cfg.home, "baseline.json"), JSON.stringify(b, null, 2) + "\n");
       const pooled = Object.values(b.groups).find((g) => g.key === "*");
       const m = (ms: number) => `${Math.round(ms / 60_000)}m`;
-      pass("Baseline", `${s.sessions} sessions, ${units.length} tasks${pooled ? `, typical task ${m(pooled.p50)} (P80 ${m(pooled.p80)})` : ""}, in ${((performance.now() - t0) / 1000).toFixed(0)}s`);
+      pass("Baseline", `${sessions} sessions, ${units.length} tasks${pooled ? `, typical task ${m(pooled.p50)} (P80 ${m(pooled.p80)})` : ""}, in ${((performance.now() - t0) / 1000).toFixed(0)}s`);
     } finally {
       store.close();
     }

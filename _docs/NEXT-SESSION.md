@@ -1,10 +1,17 @@
 # Next session
 
-## State (2026-12-10, plugin 0.4.5)
+## State (2026-12-10, 0.4.6: npm package + plugin, one version)
 - P1-P3 committed, plus resume, corrections, computed finals, and the review fixes (`_docs/reviews/2026-12-10-response.md`). Plan: `_docs/plans/design-v1.md`.
 - Toolchain: Bun 1.4.5 + TypeScript 7.0.2. `bun run check` + `bun test` (104 tests). No lint/format yet.
 - Real store `~/.wallpace` (index rebuilt with `origins.yaml` peer patterns on 2026-12-10). Indexes all of `~/.claude/projects` (the WorkerDeck default profile).
 - **Plugin is a copy, not read in place:** `~/.claude/plugins/cache/wallpace/wallpace/<version>/`; skills run that copy's `src/cli.ts`. After skill or CLI changes: bump `.claude-plugin/plugin.json`, `claude plugin marketplace update wallpace && claude plugin update wallpace@wallpace`, then new sessions or `/reload-plugins`. `wallpace` on PATH (`bun link`) runs the repo itself: develop risky changes in a worktree while agents are collecting.
+
+## Repo + npm package (2026-12-10, 0.4.6)
+- GitHub `silkweave/wallpace` (private), tag `v0.4.6`. Wrapup now pushes; version bump aligned (`package.json` = `.claude-plugin/plugin.json`).
+- `npx wallpace` = `setup` (Node launcher `bin/wallpace.mjs` checks for Bun, runs `src/cli.ts`). `setup [--yes]` / `doctor`: Bun ≥ 1.3, transcripts, `claude` CLI, marketplace (checkout folder, else GitHub `silkweave/wallpace`), plugin install/update, first baseline. README + MIT LICENSE.
+- `.claude/gatekeeper.json` allows shipping `src/` etc. in the tarball (no build step).
+- npm publish waits for Toby's go (`wallpace@0.0.0` placeholder on npm). While the repo is private, setup's GitHub marketplace only works for people with repo access; the npm tarball exposes the source either way.
+- Not tested: a machine without the marketplace (the add + install path), and `npx` from the published tarball.
 
 ## Serial slots + path finals (2026-12-10, built, 0.4.5)
 - `subtask --serial <min>`: the last minutes of a part's estimate need a shared one-at-a-time resource (Box's `box verify` on the shared tree). `criticalPath` now schedules: parts start at their `after`'s finish, serial slots queue FIFO by ready time.
