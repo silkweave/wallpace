@@ -97,4 +97,6 @@ bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" subtask <receipt> --scope "<one line>
 
 Put the line it prints into your hand-off message, so the other agent claims the sub-task when it starts and closes it when it finishes. Its window starts at your hand-off message. While sub-tasks are open, your receipt keeps running through your waits for them; you don't need to `merge`. Close your own receipt after the sub-tasks are closed (`close` refuses while one is open).
 
+**Your own part of a team task:** declare it as a sub-task too, then claim it in this session yourself (`claim <subtask>`) when you start on it, and close it as soon as that part is done: its window ends at the close. It is measured inside your receipt and counted once; the rest of your time shows as coordination. One own part at a time; a part that waits for another still takes `--after`, so the critical path includes it.
+
 Don't declare sub-tasks for sub-agents you start inside this session: their work is already measured in your receipt.

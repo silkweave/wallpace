@@ -445,8 +445,9 @@ export function provisional(store: Store, cfg: Config, states: Iterable<ReceiptS
     const related = (o: ReceiptState) => o.receipt.parent === r.id || r.parent === o.receipt.id;
     let next = Infinity;
     for (const o of all) if (o !== state && !related(o)) for (const x of o.starts) if (x.sessionId === r.sessionId && x.at > start && x.at < next) next = x.at;
-    // Sub-task windows as measured in their own sessions (frozen once closed): one span per window.
-    const spans = all.filter((c) => c.receipt.parent === r.id && c.claimed).flatMap((c): [number, number][] => {
+    // Sub-task windows as measured in their own sessions (frozen once closed): one span per window. A part this
+    // session claimed for itself is its own work, already measured here: no delegated credit.
+    const spans = all.filter((c) => c.receipt.parent === r.id && c.claimed && !isSelfClaimed(c, all)).flatMap((c): [number, number][] => {
       const a = c.closed ? c.closed.actual : provisional(store, cfg, [c], now, all)[0]!.actual;
       return a ? windowsOf(a).map((w): [number, number] => [w.start, w.end]) : [];
     });
@@ -610,20 +611,40 @@ export function scoreAdjustments(states: Iterable<ReceiptState>, clock?: Clock):
   });
 }
 
-export interface Effort { elapsed: number; own: number; subtasks: number; total: number; parallelism: number; unmeasured: number }
+export interface Effort {
+  elapsed: number; own: number; subtasks: number; total: number; parallelism: number; unmeasured: number;
+  /** Part of `own` spent on sub-tasks this session claimed for itself (the rest is coordination). */
+  selfWork: number;
+}
+
+/** A sub-task claimed in the session that holds its parent: the lead's own part, measured inside the parent too. */
+export function isSelfClaimed(s: ReceiptState, all: Iterable<ReceiptState>): boolean {
+  if (!s.claimed || !s.receipt.parent) return false;
+  for (const p of all) if (p.receipt.id === s.receipt.parent) return p.claimed && p.receipt.sessionId === s.receipt.sessionId;
+  return false;
+}
+
+/** Team roll-up of `parent` over its sub-tasks: self-claimed parts count once (inside the parent's own time). */
+export function teamEffort(parent: Actual, kids: ReceiptState[], all: ReceiptState[], actualOf: (s: ReceiptState) => Actual | null, clock: Clock): Effort {
+  const self = kids.filter((c) => isSelfClaimed(c, all));
+  const others = kids.filter((c) => !self.includes(c));
+  return rollUp(parent, others.map(actualOf), clock, deeperEffort(kids[0]?.receipt.parent ?? "", all, actualOf, clock), self.map(actualOf));
+}
 
 /**
  * Team roll-up on `clock`: the parent's elapsed time (its own window, delegated waits included), its own work
  * (elapsed minus delegated waits), and the sub-tasks' measured time. Parallelism = total effort / elapsed.
  * `unmeasured` counts sub-tasks without an actual (not claimed, or nothing measured): their effort is missing.
  */
-export function rollUp(parent: Actual, children: (Actual | null)[], clock: Clock, deeper: { effort: number; unmeasured: number } = { effort: 0, unmeasured: 0 }): Effort {
+export function rollUp(parent: Actual, children: (Actual | null)[], clock: Clock, deeper: { effort: number; unmeasured: number } = { effort: 0, unmeasured: 0 }, selfParts: (Actual | null)[] = []): Effort {
   const elapsed = clockValue(clock, parent);
   const own = ownTime(parent, clock);
+  // Self-claimed parts ran in the parent's own session: their time is inside `own`, so it isn't added again.
+  const selfWork = Math.min(own, selfParts.reduce((sum, a) => sum + (a ? ownTime(a, clock) : 0), 0));
   // A sub-task's effort is its own time: its waits on its own sub-tasks are not work; their effort comes in `deeper`.
   const subtasks = children.reduce((sum, a) => sum + (a ? ownTime(a, clock) : 0), 0) + deeper.effort;
   const total = own + subtasks;
-  return { elapsed, own, subtasks, total, parallelism: elapsed > 0 ? total / elapsed : 0, unmeasured: children.filter((a) => !a).length + deeper.unmeasured };
+  return { elapsed, own, subtasks, total, parallelism: elapsed > 0 ? total / elapsed : 0, unmeasured: children.filter((a) => !a).length + deeper.unmeasured, selfWork };
 }
 
 /**
@@ -639,7 +660,8 @@ export function deeperEffort(id: string, all: ReceiptState[], actualOf: (s: Rece
   const walk = (pid: string, level: number): void => {
     if (level > 8) return; // guard against malformed cycles
     for (const c of all.filter((x) => x.receipt.parent === pid)) {
-      if (level >= 2) { const a = actualOf(c); if (a) effort += ownTime(a, clock); else unmeasured++; }
+      // A self-claimed part's time is already in its parent's own time.
+      if (level >= 2 && !isSelfClaimed(c, all)) { const a = actualOf(c); if (a) effort += ownTime(a, clock); else unmeasured++; }
       walk(c.receipt.id, level + 1);
     }
   };

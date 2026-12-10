@@ -8,8 +8,8 @@ import { defaultConfig, loadRules } from "./config.ts";
 import { ingest } from "./ingest.ts";
 import { classify, KINDS, SIZES, type Kind, type Size } from "./rules/engine.ts";
 import {
-  ADJUSTMENTS, appendEvent, calibrate, deeperEffort, combineActuals, composeFinal, criticalPath, measuredWaits, scoreAdjustments, taskStart, trackRecord, windowFloor,
-  type Adjustment, type AdjustCode, currentBaseline, EXCLUDE_REASONS, issueContext, newId, provisional, readHistory, readReceipts, remeasure, rollUp,
+  ADJUSTMENTS, appendEvent, calibrate, combineActuals, isSelfClaimed, teamEffort, composeFinal, criticalPath, measuredWaits, scoreAdjustments, taskStart, trackRecord, windowFloor,
+  type Adjustment, type AdjustCode, currentBaseline, EXCLUDE_REASONS, issueContext, newId, provisional, readHistory, readReceipts, remeasure,
   MIN_CODE_N, scoreReceipts, SCOPE_MAX, suspicious, type Actual, type CloseStatus, type ExcludeReason, type Provisional, type Receipt, type ReceiptState,
 } from "./receipts.ts";
 import { Store } from "./store/db.ts";
@@ -187,9 +187,11 @@ function printReceipts(shown: ReceiptState[], all: ReceiptState[]): void {
     for (const c of kids) if (ids.has(c.receipt.id)) print(c, depth + 1);
     const pa = actualOf(s);
     if (kids.length > 0 && pa) {
-      const e = rollUp(pa, kids.map(actualOf), s.receipt.clock, deeperEffort(s.receipt.id, all, actualOf, s.receipt.clock));
+      const e = teamEffort(pa, kids, all, actualOf, s.receipt.clock);
       const incomplete = kids.some((c) => !c.closed) || e.unmeasured > 0;
-      console.log(`${"  ".repeat(depth + 1)}team${incomplete ? " (provisional)" : ""}: ${fmt(e.elapsed)} elapsed, effort ${fmt(e.total)} (${fmt(e.own)} ${s.receipt.parent ? "here" : "lead/coordination"} + ${fmt(e.subtasks)} in sub-tasks${e.unmeasured ? `, ${e.unmeasured} unmeasured` : ""}), parallelism ${e.parallelism.toFixed(1)}; planned critical path ${fmt(criticalPath(s.receipt.id, all))}`);
+      const here = s.receipt.parent ? "here" : "lead";
+      const ownText = e.selfWork > 0 ? `${fmt(e.own)} ${here} (${fmt(e.selfWork)} own parts + ${fmt(e.own - e.selfWork)} coordination)` : `${fmt(e.own)} ${s.receipt.parent ? "here" : "lead/coordination"}`;
+      console.log(`${"  ".repeat(depth + 1)}team${incomplete ? " (provisional)" : ""}: ${fmt(e.elapsed)} elapsed, effort ${fmt(e.total)} (${ownText} + ${fmt(e.subtasks)} in other sessions' sub-tasks${e.unmeasured ? `, ${e.unmeasured} unmeasured` : ""}), parallelism ${e.parallelism.toFixed(1)}; planned critical path ${fmt(criticalPath(s.receipt.id, all))}`);
     }
   };
   for (const s of shown) if (!s.receipt.parent || !ids.has(s.receipt.parent)) print(s, 0);
@@ -538,7 +540,7 @@ try {
       console.log(`Sub-task ${id} of ${parent.receipt.id}: estimate ${fmt(c.final)}, plan for up to ${fmt(c.bound)} ${clockName(parent.receipt.clock)} (${how}${adjText(adjustments)}); your guess ${fmt(unaidedGuess)} is recorded separately.`);
       console.log(`Planned critical path of the team so far: ${fmt(criticalPath(parent.receipt.id, readReceipts(cfg).values()))}${afterOpt ? ` (this part waits for ${afterOpt})` : ""}.`);
       console.log(`Put this in the hand-off: "Track this as wallpace sub-task ${id}: run \`wallpace claim ${id}\` before you start and \`wallpace close ${id} done\` when you finish."`);
-      console.log("Only for work in another session. Sub-agents running inside this session are already measured in the parent receipt.");
+      console.log("For your own part of the task, claim it here (wallpace claim <id>) and close it when that part is done. Sub-agents running inside this session need no sub-task: they are measured in the parent receipt.");
       break;
     }
     case "claim": {
@@ -551,22 +553,26 @@ try {
       if (st.closed) fail(`${arg} is already closed (${st.closed.status})`);
       if (st.claimed) fail(`${arg} is already claimed by another session`);
       if (states.get(st.receipt.parent)?.planned) fail(`the parent receipt ${st.receipt.parent} is planned, not started: the lead runs \`wallpace start ${st.receipt.parent}\` at the go, then hands off`);
-      if (states.get(st.receipt.parent)?.receipt.sessionId === sessionId)
-        fail("this session holds the parent receipt: work done here, sub-agents included, is already measured there. No claim needed.");
+      // Claiming in the parent's own session = the lead's own part: a window nested in the parent's, one at a time.
+      const self = states.get(st.receipt.parent)?.receipt.sessionId === sessionId;
+      const busy = [...states.values()].find((o) => !o.closed && o !== st && o.claimed && o.receipt.sessionId === sessionId && isSelfClaimed(o, states.values()));
+      if (self && busy) fail(`this session is already on its own part ${busy.receipt.id}: close it first (wallpace close ${busy.receipt.id} done)`);
       ingest(store, cfg, undefined, rules);
       const now = Date.now();
       const { opener, model } = issueContext(store, sessionId, now, states.values());
       const base = currentBaseline(store, rules.version, st.receipt.clock);
       const ref = base.lookup({ kind: st.receipt.kind, opener, model: model ?? "unknown" });
       // The worker's window starts at the hand-off prompt that brought the task, not at the claim call.
-      const windowFrom = fromNow ? now : taskStart(store, cfg, sessionId, now, Math.max(windowFloor(states.values(), sessionId, now), st.receipt.issuedAt));
+      // Own part: no hand-off prompt brought it, so it starts at the claim.
+      const windowFrom = fromNow || self ? now : taskStart(store, cfg, sessionId, now, Math.max(windowFloor(states.values(), sessionId, now), st.receipt.issuedAt));
       appendEvent(cfg, {
         t: "claim", id: st.receipt.id, at: now, sessionId, opener, model,
         baseline: ref && { p50: Math.round(ref.p50), p80: Math.round(ref.p80), n: ref.n, key: ref.key, path: ref.path },
         ruleVersion: rules.version, dataCutoff: base.cutoff, windowFrom,
       });
-      console.log(`Claimed ${st.receipt.id} for this session: ${st.receipt.scope}. Estimate ${fmt(estimateOf(st))} ${clockName(st.receipt.clock)} (from the hand-off). Measured from ${windowFrom < now ? clockTime(windowFrom) : "now"}.`);
-      console.log(`When you finish: wallpace close ${st.receipt.id} done`);
+      console.log(`Claimed ${st.receipt.id} for this session: ${st.receipt.scope}. Estimate ${fmt(estimateOf(st))} ${clockName(st.receipt.clock)} (${self ? "declared" : "from the hand-off"}). Measured from ${windowFrom < now ? clockTime(windowFrom) : "now"}.`);
+      if (self) console.log(`This is your own part of ${st.receipt.parent}: its time counts once, inside your receipt; coordination is the rest. Close it as soon as the part is done (the window ends at the close): wallpace close ${st.receipt.id} done`);
+      else console.log(`When you finish: wallpace close ${st.receipt.id} done`);
       break;
     }
     case "close": {
@@ -586,7 +592,9 @@ try {
       const openKids = [...states.values()].filter((c) => c.receipt.parent === st.receipt.id && !c.closed);
       if (openKids.length > 0 && choice === "done" && !force)
         fail(`${openKids.length} sub-task(s) still open (${openKids.map((c) => c.receipt.id).join(", ")}): close them first, or add --force to freeze the parent now`);
-      const [p] = provisional(store, cfg, [st], Date.now(), states.values());
+      // A self-claimed part shares its session with the parent: the parent's work goes on after it, so its window ends at the close.
+      const self = isSelfClaimed(st, states.values());
+      const [p] = provisional(store, cfg, [self && st.windowTo === null ? { ...st, windowTo: Date.now() } : st], Date.now(), states.values());
       appendEvent(cfg, { t: "close", id: st.receipt.id, at: Date.now(), status: choice as CloseStatus, actual: p?.actual ?? null });
       console.log(`${arg}: ${choice}${p?.actual ? `, ${fmt(clockValue(st.receipt.clock, p.actual))} ${clockName(st.receipt.clock)}` : ""}.`);
       if (openKids.length > 0) console.log(`Note: ${openKids.length} sub-task(s) still open (${openKids.map((c) => c.receipt.id).join(", ")}); the parent's time is frozen now.`);
@@ -620,7 +628,7 @@ try {
       }
       // Team runs: closed done parents with sub-tasks; parallelism is a retrospective diagnostic, not an estimator.
       const teams = all.filter((p) => !p.receipt.parent && p.closed?.status === "done" && p.closed.actual && all.some((c) => c.receipt.parent === p.receipt.id))
-        .map((p) => { const kids = all.filter((c) => c.receipt.parent === p.receipt.id); const c = clockFlag ?? p.receipt.clock; const act = (x: ReceiptState) => x.closed?.actual ?? null; return rollUp(p.closed!.actual!, kids.map(act), c, deeperEffort(p.receipt.id, all, act, c)); });
+        .map((p) => { const kids = all.filter((c) => c.receipt.parent === p.receipt.id); const c = clockFlag ?? p.receipt.clock; const act = (x: ReceiptState) => x.closed?.actual ?? null; return teamEffort(p.closed!.actual!, kids, all, act, c); });
       if (teams.length) {
         const med = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor((xs.length - 1) / 2)]!;
         console.log(`\n${teams.length} team run${teams.length > 1 ? "s" : ""}: median parallelism ${med(teams.map((t) => t.parallelism)).toFixed(1)}, elapsed ${fmt(med(teams.map((t) => t.elapsed)))}, effort ${fmt(med(teams.map((t) => t.total)))}${teams.some((t) => t.unmeasured) ? `; ${teams.reduce((n, t) => n + t.unmeasured, 0)} sub-task(s) unmeasured` : ""}`);

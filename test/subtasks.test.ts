@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultConfig } from "../src/config.ts";
 import { ingest } from "../src/ingest.ts";
-import { appendEvent, provisional, readReceipts, rollUp, scoreReceipts, type Receipt, type SubtaskDecl } from "../src/receipts.ts";
+import { appendEvent, isSelfClaimed, provisional, readReceipts, rollUp, scoreReceipts, teamEffort, type Receipt, type SubtaskDecl } from "../src/receipts.ts";
 import { categorizeTool, isShellTool } from "../src/transcript/categorize.ts";
 import { Store } from "../src/store/db.ts";
 import { min, sec, T0, Trace } from "./helpers.ts";
@@ -114,6 +114,53 @@ describe("sub-tasks", () => {
     const s = scoreReceipts([states.get("r-sub")!]);
     expect(s.n).toBe(1);
     expect(s.guess.a.medAbsLog).toBeCloseTo(Math.abs(Math.log((min(30) - min(5) - sec(5)) / min(20))), 6);
+  });
+
+  test("a self-claimed part: nested window ending at its close, no delegated credit, effort counted once", () => {
+    // Lead s1 works 0 → 20 min with a 3 min wait on the user (6 → 9); worker s2 works 10 → 15 (after the wait,
+    // so only the own part's span could have turned the user's wait into delegated time).
+    let lead = new Trace("s1").prompt(0, "build the feature");
+    for (let m = 1; m <= 6; m++) lead = lead.say(min(m));
+    lead = lead.prompt(min(9), "yes, go on");
+    for (let m = 10; m <= 20; m++) lead = lead.say(min(m));
+    const worker = new Trace("s2").prompt(min(10), "take this part", peer).say(min(11)).say(min(15));
+    writeFileSync(join(cfg.transcripts, "-work-project", "s1.jsonl"), lead.jsonl());
+    writeFileSync(join(cfg.transcripts, "-work-project", "s2.jsonl"), worker.jsonl());
+    ingest(store, cfg);
+    appendEvent(cfg, receipt({ issuedAt: T0, windowFrom: T0 }));
+    appendEvent(cfg, subtask());
+    appendEvent(cfg, subtask({ id: "r-own", scope: "the lead's own part" }));
+    appendEvent(cfg, claim(min(10)));
+    appendEvent(cfg, { ...claim(min(4)), id: "r-own", sessionId: "s1", windowFrom: T0 + min(4) });
+    let states = readReceipts(cfg);
+    const own = states.get("r-own")!;
+    expect(isSelfClaimed(own, states.values())).toBe(true);
+    expect(isSelfClaimed(states.get("r-sub")!, states.values())).toBe(false);
+
+    // Closing the own part ends its window at the close (the CLI sets windowTo), not at the chunk end.
+    const [o] = provisional(store, cfg, [{ ...own, windowTo: T0 + min(12) }], T0 + min(12), states.values());
+    expect(o!.actual).toMatchObject({ start: T0 + min(4), end: T0 + min(12) });
+    expect(o!.actual!.humanInLoop).toBe(min(3));
+    appendEvent(cfg, { t: "close", id: "r-own", at: T0 + min(12), status: "done", actual: o!.actual });
+    const [w] = provisional(store, cfg, [states.get("r-sub")!], T0 + min(16), states.values());
+    appendEvent(cfg, { t: "close", id: "r-sub", at: T0 + min(16), status: "done", actual: w!.actual });
+    states = readReceipts(cfg);
+
+    // The parent isn't cut by its own part's start, and the user's wait stays human, not delegated.
+    const [p] = provisional(store, cfg, [states.get("r-lead")!], T0 + min(60), states.values());
+    const a = p!.actual!;
+    expect(a.end).toBe(T0 + min(20));
+    expect(a.humanInLoop).toBe(min(3));
+    expect(a.delegatedWait ?? 0).toBe(0);
+
+    const all = [...states.values()];
+    const kids = all.filter((c) => c.receipt.parent === "r-lead");
+    const e = teamEffort(a, kids, all, (x) => x.closed?.actual ?? null, "task_time");
+    const ownPart = states.get("r-own")!.closed!.actual!, part = states.get("r-sub")!.closed!.actual!;
+    expect(e.selfWork).toBe(ownPart.wallEngaged - ownPart.humanInLoop);
+    expect(e.subtasks).toBe(part.wallEngaged - part.humanInLoop); // the worker only
+    expect(e.total).toBe(e.own + e.subtasks); // the own part is inside `own`, not added again
+    expect(e.own).toBe(a.wallEngaged - a.humanInLoop);
   });
 
   test("events are validated", () => {
