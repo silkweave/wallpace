@@ -1,7 +1,7 @@
 # Next session
 
 ## State (2026-12-10, collection started)
-- P1-P3 committed; trial-run fixes committed on top (task_time clock, local marketplace, skill steps 3-4). Plan: `_docs/plans/design-v1.md`.
+- P1-P3 committed; on top (2026-12-10): task_time clock, local marketplace, baseline-first + agent-close skill steps, sub-tasks, resume (+ `--from-start`). Plan: `_docs/plans/design-v1.md`.
 - Toolchain: Bun 1.4.5 + TypeScript 7.0.2. `bun run check` + `bun test` (69 tests). No lint/format yet.
 - Real store `~/.wallpace` exists (3,515 files, ~5,800 chunks, 305 MB). Indexes all of `~/.claude/projects`, which is the WorkerDeck default profile (`~/.claude` → `~/.workerdeck/profiles/claude-personal`).
 - Plugin installed in the default profile: `claude plugin marketplace add ~/projects/ai/wallpace` + `claude plugin install wallpace@wallpace`. Read in place: skill edits are live in new sessions. `wallpace` on PATH via `bun link`. `${CLAUDE_SKILL_DIR}` resolves.
@@ -24,6 +24,18 @@
 - `wallpace resume <id>` (any session) reopens a paused receipt with a new window there; earlier windows are kept as `segments` and summed into the actual. Only `paused` can be resumed; `done`/`abandoned` stay final. `receipts` lists receipts paused in the last 14 days with the resume command. Skill step 4: continuing a paused task = `resume`, not a new estimate.
 - `resume --from-start` backdates the new window to the start of the session's current chunk (for work done before resuming). Used once to correct Box's receipt: it had resumed after finishing; the late resume + close were removed from `receipts.jsonl` (backup `receipts.jsonl.bak-2026-12-10`) and re-recorded: 20m task + 14m human, 5 prompts.
 - Not handled: a resumed sub-task's combined span (pause included) feeds its parent's delegated spans; rare, revisit if it shows up.
+
+## Scores so far (2 done receipts, 2026-12-10)
+- task_time: unaided guess ×6.5 off, final ×2.7, **baseline P50 ×1.5**; baseline P80 covered both; prompts ×1.1.
+
+## First thing next session: record corrections (approved by Toby, ~45-60 min)
+Append-only correction events, never file edits; windows and status are correctable, estimates (guess, baseline, final) and measured actuals are not.
+- `wallpace reopen <id>`: undo a close (any status) → open again, window recomputed.
+- `wallpace amend <id> --from <time> / --to <time>`: move a window's start or end (e.g. a late resume, a premature close).
+- `wallpace exclude <id> --reason scope-changed|mismeasured|test|duplicate` / `include <id>`: drop from or restore to scoring (fixed codes, no free text).
+- `wallpace receipts --history <id>`: the event trail incl. corrections.
+- Calibrate skill flags suspicious receipts (0-minute actual, close seconds after a resume) and proposes the correction; estimate skill points to `amend`/`reopen` for self-correction.
+- Today's manual surgery on Box's receipt would then be `amend --from`.
 
 ## Next
 1. Keep using `/wallpace:estimate` on real tasks (~2 weeks), in new sessions so they get the current skill. Then **Gate 2**: `wallpace score` (each receipt on its own clock) and `wallpace score --clock task_time`.
