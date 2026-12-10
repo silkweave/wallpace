@@ -641,11 +641,21 @@ try {
         console.log(`  prompts: median off by ${Number.isFinite(s.prompts.medAbsErr) ? s.prompts.medAbsErr : "–"}, exact ${s.prompts.exact}/${s.prompts.n}`);
       }
       // Team runs: closed done parents with sub-tasks; parallelism is a retrospective diagnostic, not an estimator.
-      const teams = all.filter((p) => !p.receipt.parent && p.closed?.status === "done" && p.closed.actual && all.some((c) => c.receipt.parent === p.receipt.id))
-        .map((p) => { const kids = all.filter((c) => c.receipt.parent === p.receipt.id); const c = clockFlag ?? p.receipt.clock; const act = (x: ReceiptState) => x.closed?.actual ?? null; return teamEffort(p.closed!.actual!, kids, all, act, c); });
+      const teamRuns = all.filter((p) => !p.receipt.parent && !p.excluded && p.closed?.status === "done" && p.closed.actual && all.some((c) => c.receipt.parent === p.receipt.id));
+      const teams = teamRuns.map((p) => {
+        const kids = all.filter((c) => c.receipt.parent === p.receipt.id); const c = clockFlag ?? p.receipt.clock; const act = (x: ReceiptState) => x.closed?.actual ?? null;
+        return { ...teamEffort(p.closed!.actual!, kids, all, act, c), path: criticalPath(p.receipt.id, all), p50: p.receipt.baseline?.p50 ?? null };
+      });
       if (teams.length) {
         const med = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor((xs.length - 1) / 2)]!;
         console.log(`\n${teams.length} team run${teams.length > 1 ? "s" : ""}: median parallelism ${med(teams.map((t) => t.parallelism)).toFixed(1)}, elapsed ${fmt(med(teams.map((t) => t.elapsed)))}, effort ${fmt(med(teams.map((t) => t.total)))}${teams.some((t) => t.unmeasured) ? `; ${teams.reduce((n, t) => n + t.unmeasured, 0)} sub-task(s) unmeasured` : ""}`);
+        // Which team forecast tracks elapsed: the planned critical path or the lead's solo baseline P50 (same runs).
+        const both = teams.filter((t) => t.p50 !== null && t.path > 0 && t.elapsed > 0);
+        if (both.length) {
+          const off = (est: number, act: number) => Math.log(act / est);
+          const line = (xs: number[]) => `${f(med(xs.map(Math.abs)))}, bias ${b(-med(xs))}`;
+          console.log(`  elapsed vs planned critical path ${line(both.map((t) => off(t.path, t.elapsed)))}; vs solo baseline P50 ${line(both.map((t) => off(t.p50!, t.elapsed)))} (n ${both.length})`);
+        }
       }
       const adj = scoreAdjustments(all, clockFlag);
       if (adj.length) {

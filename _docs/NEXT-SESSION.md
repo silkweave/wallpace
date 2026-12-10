@@ -105,7 +105,7 @@ Also check:
 - Toby is preparing a multi-agent task with Box: first real sub-task test.
 
 ## Next
-0. (Done: `peerWait` 0.4.4; serial slots, `final --path`, 0.4.5; `suspicious` and baseline-grounded sub-task estimates were already done.) Left from team-trial-1: parallelism in `score` (team receipts: elapsed vs path, effort, parallelism); the `parallel` code is superseded by `--path`.
+0. (Done: `peerWait` 0.4.4; serial slots, `final --path`, 0.4.5; `suspicious` and baseline-grounded sub-task estimates were already done.) `score` now compares team elapsed with the planned critical path and the solo P50 (4 runs: path ×1.2 off, P50 ×1.4; both run high). The `parallel` code is superseded by `--path`. Team-trial-1 leftovers done.
 1. Keep using `/wallpace:estimate` on real tasks (~2 weeks), in new sessions so they get the current skill. Then **Gate 2**: `wallpace score` (each receipt on its own clock) and `wallpace score --clock task_time`.
 2. Watch the bias: if receipts confirm the baseline runs high on task time, do recency weighting.
 3. Optional: one `/wallpace:calibrate` pass and a `wallpace digest` in a real project.
