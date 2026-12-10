@@ -22,7 +22,11 @@ const fmt = (ms: number) => {
 function usage(): never {
   console.error(`usage: wallpace <command>
   ingest | chunks [n] | classify | baseline | backtest [--min <sec>]   (all: [--clock task_time|wall_engaged])
-  estimate --scope "<one line>" --guess <min> --size S|M|L --prompts <n> [--kind <kind>] [--session <id>]
+  estimate --scope "<one line>" --guess <min> --size S|M|L --prompts <n> [--kind <kind>] [--session <id>] [--plan]
+                                 (--plan: prepare ahead of a go; no clock until start)
+  start <receipt> [--from-now] [--session <id>]
+                                 open a planned receipt's window (from the prompt that gave the go)
+  delete <receipt>               remove a receipt created by mistake, with its sub-tasks (the log keeps a record)
   final <receipt> [--p80] [--adjust <code>:+<min>]... [--replan]
                                  issue the forecast: the baseline P50 as is (default), its P80 for a named risk,
                                  plus coded waits (codes: wallpace final --codes). Issued once; --replan records a
@@ -65,6 +69,7 @@ const p80 = argv.includes("--p80") ? (argv.splice(argv.indexOf("--p80"), 1), tru
 const listCodes = argv.includes("--codes") ? (argv.splice(argv.indexOf("--codes"), 1), true) : false;
 const boolFlag = (name: string) => (argv.includes(name) ? (argv.splice(argv.indexOf(name), 1), true) : false);
 const replan = boolFlag("--replan");
+const plan = boolFlag("--plan");
 const force = boolFlag("--force");
 const fromNow = boolFlag("--from-now");
 const afterOpt = flag("--after");
@@ -129,9 +134,13 @@ function waitsLine(sessionId: string): string | null {
 
 /** After a sub-task changed, refresh its closed parent's actual (window bounds kept). */
 function refreshParent(childId: string): void {
+  const pid = readReceipts(cfg).get(childId)?.receipt.parent;
+  if (pid) refreshParentOf(pid);
+}
+
+function refreshParentOf(pid: string): void {
   const states = readReceipts(cfg);
-  const pid = states.get(childId)?.receipt.parent;
-  const parent = pid ? states.get(pid) : undefined;
+  const parent = states.get(pid);
   if (!parent?.closed) return;
   const was = parent.closed.actual;
   const frozen: ReceiptState = { ...parent, windowTo: parent.windowTo ?? was?.end ?? null };
@@ -158,6 +167,7 @@ const estimateOf = (st: ReceiptState) => st.finalEstimate ?? st.receipt.baseline
 
 function pendingLine(p: Provisional): string {
   const r = p.state.receipt, a = p.actual;
+  if (p.state.planned) return `${r.id}  ${r.scope}: planned, no clock yet; est ${fmt(estimateOf(p.state))}  (at the go: wallpace start ${r.id})`;
   if (!p.state.claimed) return `${r.id}  ${r.scope}: not claimed yet; est ${fmt(estimateOf(p.state))}  (hand-off: wallpace claim ${r.id})`;
   return `${r.id}  ${r.scope}: ${a ? actualText(r, a) : "no activity yet"}; est ${fmt(estimateOf(p.state))}${p.settled ? "  [d]one / [m]erge next / [p]aused / [a]bandoned" : "  (running)"}`;
 }
@@ -291,18 +301,18 @@ try {
       const { opener, model } = issueContext(store, sessionId, now, states.values());
       const base = currentBaseline(store, rules.version, clock);
       const ref = base.lookup({ kind, opener, model: model ?? "unknown" });
-      const windowFrom = fromNow ? now : taskStart(store, cfg, sessionId, now, windowFloor(states.values(), sessionId, now));
+      const windowFrom = plan ? undefined : fromNow ? now : taskStart(store, cfg, sessionId, now, windowFloor(states.values(), sessionId, now));
       const unaidedGuess = Math.round(guess * 60_000);
       const calibratedGuess = calibrate(unaidedGuess, trackRecord(states.values(), model, clock));
       const receipt: Receipt = {
-        t: "receipt", v: 1, id: newId(now), issuedAt: now, windowFrom, sessionId, scope, kind, kindSource: opt.kind ? "explicit" : "rules",
+        t: "receipt", v: 1, id: newId(now), issuedAt: now, ...(windowFrom !== undefined ? { windowFrom } : { planned: true as const }), sessionId, scope, kind, kindSource: opt.kind ? "explicit" : "rules",
         size, opener, model, clock, unaidedGuess, ...(calibratedGuess ? { calibratedGuess } : {}), predictedHumanPrompts: prompts,
         baseline: ref && { p50: Math.round(ref.p50), p80: Math.round(ref.p80), n: ref.n, key: ref.key, path: ref.path },
         ruleVersion: rules.version, dataCutoff: base.cutoff,
       };
       appendEvent(cfg, receipt);
       console.log(`Receipt ${receipt.id}: kind ${kind} (${receipt.kindSource}), size ${size}, ${opener === "first" ? "session opener" : "later in session"}, model ${model ?? "unknown"}`);
-      console.log(`Unaided guess locked: ${fmt(receipt.unaidedGuess)} ${clockName(clock)}, ${prompts} prompts. Measured from ${windowFrom < now ? `the prompt that started the task (${clockTime(windowFrom)})` : "now"}.`);
+      console.log(`Unaided guess locked: ${fmt(receipt.unaidedGuess)} ${clockName(clock)}, ${prompts} prompts. ${windowFrom === undefined ? `Planned: no clock runs until the go (wallpace start ${receipt.id}).` : `Measured from ${windowFrom < now ? `the prompt that started the task (${clockTime(windowFrom)})` : "now"}.`}`);
       if (ref) {
         console.log(`Baseline ${ref.key}: P50 ${fmt(ref.p50)}, P80 ${fmt(ref.p80)} ${clockName(clock)} (n ${ref.n}).`);
         const warnings: string[] = [];
@@ -346,7 +356,7 @@ try {
         const hist = readHistory(cfg, historyOf);
         if (hist.length === 0) fail(`unknown receipt ${historyOf}`);
         for (const e of hist) {
-          const what = e.t === "receipt" ? `issued in ${e.sessionId.slice(0, 8)}: "${e.scope}", guess ${fmt(e.unaidedGuess)}, baseline P50 ${e.baseline ? fmt(e.baseline.p50) : "–"}`
+          const what = e.t === "receipt" ? `${e.planned ? "planned" : "issued"} in ${e.sessionId.slice(0, 8)}: "${e.scope}", guess ${fmt(e.unaidedGuess)}, baseline P50 ${e.baseline ? fmt(e.baseline.p50) : "–"}`
             : e.t === "subtask" ? `sub-task ${e.id} declared: "${e.scope}", guess ${fmt(e.unaidedGuess)}${e.finalEstimate ? `, estimate ${fmt(e.finalEstimate)}` : ""}${e.after ? `, after ${e.after}` : ""}`
             : e.t === "claim" ? `claimed in ${e.sessionId.slice(0, 8)}${e.windowFrom !== undefined && e.windowFrom < e.at ? `, window from ${clockTime(e.windowFrom)}` : ""}`
             : e.t === "final" ? `${e.replan ? "replan (not scored)" : "forecast issued"} ${fmt(e.finalEstimate)}${e.basis ? ` (${e.basis}${(e.adjustments ?? []).map((a) => ` ${a.ms > 0 ? "+" : "-"}${fmt(Math.abs(a.ms))} ${a.code}`).join("")})` : " (typed)"}`
@@ -355,6 +365,8 @@ try {
             : e.t === "close" ? `closed ${e.status}${e.actual ? `: window ${clockTime(e.actual.start)} → ${clockTime(e.actual.end)}, ${fmt(e.actual.wallEngaged - e.actual.humanInLoop)} task time, ${e.actual.humanPrompts} prompts` : ""}`
             : e.t === "resume" ? `resumed in ${e.sessionId.slice(0, 8)}, window from ${clockTime(e.at)}`
             : e.t === "reopen" ? "reopened (close undone)"
+            : e.t === "start" ? `started in ${e.sessionId.slice(0, 8)}, window from ${clockTime(e.windowFrom ?? e.at)}`
+            : e.t === "delete" ? "deleted (created by mistake)"
             : e.t === "amend" ? `amended window${e.from !== undefined ? ` from ${clockTime(e.from)}` : ""}${e.to !== undefined ? ` to ${clockTime(e.to)}` : ""}${e.actual ? `: now ${fmt(e.actual.wallEngaged - e.actual.humanInLoop)} task time, ${e.actual.humanPrompts} prompts` : ""}`
             : e.t === "exclude" ? `excluded from scoring (${e.reason})`
             : "included in scoring again";
@@ -436,6 +448,34 @@ try {
       console.log(`${st.receipt.id} is scored again.`);
       break;
     }
+    case "start": {
+      const sessionId = opt.session ?? process.env.CLAUDE_CODE_SESSION_ID;
+      if (!sessionId) fail("no session: pass --session or run inside Claude Code");
+      ingest(store, cfg);
+      const states = readReceipts(cfg);
+      const st = arg ? states.get(arg) : undefined;
+      if (!st) fail(`unknown receipt ${arg ?? ""}`);
+      if (!st.planned) fail(`${arg} isn't planned: ${st.closed ? `it is closed (${st.closed.status})` : "its clock is already running"}`);
+      const now = Date.now();
+      // From the prompt that gave the go, not from the planning stretch.
+      const windowFrom = fromNow ? now : taskStart(store, cfg, sessionId, now, Math.max(windowFloor(states.values(), sessionId, now), st.receipt.issuedAt));
+      appendEvent(cfg, { t: "start", id: st.receipt.id, at: now, sessionId, windowFrom });
+      const kids = [...states.values()].filter((c) => c.receipt.parent === st.receipt.id);
+      console.log(`Started ${st.receipt.id}: ${st.receipt.scope}. Est ${fmt(estimateOf(st))}; measured from ${windowFrom < now ? clockTime(windowFrom) : "now"}.`);
+      if (kids.length) console.log(`Hand off its sub-tasks now (${kids.map((c) => c.receipt.id).join(", ")}); each worker claims its id when it starts.`);
+      console.log(`When the task is finished: wallpace close ${st.receipt.id} done`);
+      break;
+    }
+    case "delete": {
+      const states = readReceipts(cfg);
+      const st = arg ? states.get(arg) : undefined;
+      if (!st) fail(`unknown receipt ${arg ?? ""}`);
+      const kids = [...states.values()].filter((c) => c.receipt.parent === st.receipt.id);
+      appendEvent(cfg, { t: "delete", id: st.receipt.id, at: Date.now() });
+      console.log(`Deleted ${st.receipt.id} (${st.receipt.scope})${kids.length ? ` and its ${kids.length} sub-task(s): ${kids.map((c) => c.receipt.id).join(", ")}` : ""}. It no longer counts anywhere; \`receipts --history ${st.receipt.id}\` still shows the record.`);
+      if (st.receipt.parent) { ingest(store, cfg); refreshParentOf(st.receipt.parent); }
+      break;
+    }
     case "resume": {
       const sessionId = opt.session ?? process.env.CLAUDE_CODE_SESSION_ID;
       if (!sessionId) fail("no session: pass --session or run inside Claude Code");
@@ -510,6 +550,7 @@ try {
       if (!st?.receipt.parent) fail(`unknown sub-task ${arg ?? ""}`);
       if (st.closed) fail(`${arg} is already closed (${st.closed.status})`);
       if (st.claimed) fail(`${arg} is already claimed by another session`);
+      if (states.get(st.receipt.parent)?.planned) fail(`the parent receipt ${st.receipt.parent} is planned, not started: the lead runs \`wallpace start ${st.receipt.parent}\` at the go, then hands off`);
       if (states.get(st.receipt.parent)?.receipt.sessionId === sessionId)
         fail("this session holds the parent receipt: work done here, sub-agents included, is already measured there. No claim needed.");
       ingest(store, cfg, undefined, rules);
@@ -541,6 +582,7 @@ try {
         break;
       }
       if (choice !== "done" && choice !== "paused" && choice !== "abandoned") fail("usage: wallpace close <receipt> done|merge|paused|abandoned");
+      if (st.planned && choice !== "abandoned") fail(`${arg} is planned and never started: start it (wallpace start ${arg}), close it abandoned if the task was dropped, or delete it if it was a mistake`);
       const openKids = [...states.values()].filter((c) => c.receipt.parent === st.receipt.id && !c.closed);
       if (openKids.length > 0 && choice === "done" && !force)
         fail(`${openKids.length} sub-task(s) still open (${openKids.map((c) => c.receipt.id).join(", ")}): close them first, or add --force to freeze the parent now`);

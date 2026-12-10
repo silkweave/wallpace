@@ -32,6 +32,14 @@ If the output starts with **pending receipts**, ask the user about each one in a
 bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" close <receipt> done|merge|paused|abandoned
 ```
 
+**Preparing tasks before the user says go** (estimates and hand-offs first, work only after approval): add `--plan` to `estimate`. A planned receipt records your guess, the baseline and the forecast (step 3), and you can declare its sub-tasks (step 5), but no clock runs. When the user gives the go, before any work:
+
+```bash
+bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" start <receipt>
+```
+
+The window starts at the user's go message. A planned task that is dropped: `close <receipt> abandoned`.
+
 ## 3. Issue the forecast
 
 **The forecast is the baseline, not a compromise with your guess.** Agents' unaided guesses run several times too high; the output shows your own track record. Your guess is already recorded as such, so don't fold it into the forecast: a number between your guess and the baseline is the most common way estimates go wrong.
@@ -70,11 +78,14 @@ If the work continued in a later chunk (after a break of more than 15 minutes th
 
 - closed too early, or with the wrong status: `bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" reopen <receipt>`, then close it again;
 - the window starts or ends at the wrong time (e.g. you opened the receipt or resumed after the work had started): `bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" amend <receipt> --from <HH:MM>` and/or `--to <HH:MM>`; the time is measured again over the new window (a parent receipt is re-measured with it);
+- the receipt was created by mistake (wrong task, duplicate, a test run): `bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" delete <receipt>` removes it and its sub-tasks from everything;
 - the receipt doesn't measure the estimated task at all: `bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" exclude <receipt> --reason scope-changed|mismeasured|test|duplicate`.
 
 `receipts --history <receipt>` shows every event of a receipt, corrections included.
 
 ## 5. Hand parts of the task to other agents (optional)
+
+A session holds one running receipt at a time: two receipts running at once in the same session share its time and can't be measured apart. To run several tasks as a team at once, open **one** receipt for the batch and declare each task as a sub-task (`--after` where one waits for another); prepared ahead of a go, that is one `estimate --plan` and one `start`.
 
 For a team task, your receipt's forecast is the **elapsed time until the whole task is done** (your own parts plus waiting on the longest chain of hand-offs), not the sum of everyone's work. Issue it from the baseline as usual.
 

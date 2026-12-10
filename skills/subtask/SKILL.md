@@ -23,4 +23,4 @@ Another agent split a task and handed part of it to you, with a sub-task id. Tra
 
    Close it as soon as the part is done, before reporting back: messages after the close aren't part of it. Use `abandoned` if the part is dropped. If you stop unfinished and continue later, close it `paused` and run `resume <subtask-id>` in the session that picks it up (add `--from-start` if you already started there). If you took a break of more than 15 minutes in the middle, run `close <subtask-id> merge` once per break before `done`.
 
-If `claim` says this session already holds the parent receipt, the work is measured there: skip both steps.
+If `claim` says this session already holds the parent receipt, the work is measured there: skip both steps. If it says the parent is planned, not started, ask the lead to run `start` first.

@@ -47,6 +47,8 @@ export interface Receipt {
   dataCutoff: number;
   /** Set on sub-tasks: the receipt this one was split from. */
   parent?: string;
+  /** Prepared ahead of a go: no window until `start`. */
+  planned?: true;
 }
 
 /** One measured window: a stretch of one session. */
@@ -126,6 +128,10 @@ export type ReceiptEvent =
    * window's start and/or end; on a closed receipt it carries the actual re-measured over the new window.
    * `remeasure` refreshes a closed parent's actual after one of its sub-tasks changed.
    */
+  /** Open a planned receipt's window (in `sessionId`, from `windowFrom`, else `at`). */
+  | { t: "start"; id: string; at: number; sessionId: string; windowFrom?: number }
+  /** Remove a receipt created by mistake, with its sub-tasks, from everything (the log keeps the record). */
+  | { t: "delete"; id: string; at: number }
   | { t: "reopen"; id: string; at: number }
   | { t: "amend"; id: string; at: number; from?: number; to?: number; actual?: Actual | null }
   | { t: "remeasure"; id: string; at: number; actual: Actual | null }
@@ -135,8 +141,10 @@ export type ReceiptEvent =
 export interface ReceiptState {
   /** For an unclaimed sub-task, `sessionId` is "" and `issuedAt` is the declaration time. */
   receipt: Receipt;
-  /** False for a declared sub-task nobody has claimed yet. */
+  /** False for a declared sub-task nobody has claimed yet, and for a planned receipt not started yet. */
   claimed: boolean;
+  /** Prepared ahead of a go and not started yet. */
+  planned: boolean;
   /** Start of the current window (prompt that started the task, claim, resume, or an amended start). */
   windowStart: number;
   /** Every window start of this receipt, by session (cuts earlier receipts' windows in that session). */
@@ -179,7 +187,7 @@ function checkAdjustments(list: Adjustment[] | undefined, active: boolean): void
 
 function checkEvent(e: ReceiptEvent): void {
   if (!ID_RE.test(e.id)) throw new Error("receipt id not id-like");
-  if ((e.t === "claim" || e.t === "resume") && !ID_RE.test(e.sessionId)) throw new Error("session id not id-like");
+  if ((e.t === "claim" || e.t === "resume" || e.t === "start") && !ID_RE.test(e.sessionId)) throw new Error("session id not id-like");
   if (e.t === "subtask" && !ID_RE.test(e.parent)) throw new Error("parent id not id-like");
   if (e.t === "subtask" && e.after !== undefined && !ID_RE.test(e.after)) throw new Error("after id not id-like");
   if (e.t === "exclude" && !(EXCLUDE_REASONS as readonly string[]).includes(e.reason)) throw new Error(`reason must be one of ${EXCLUDE_REASONS.join(", ")}`);
@@ -196,6 +204,7 @@ function checkEvent(e: ReceiptEvent): void {
   if (e.t !== "receipt" && e.t !== "subtask") return;
   if (e.t === "receipt" && !ID_RE.test(e.sessionId)) throw new Error("session id not id-like");
   if (e.t === "receipt" && e.windowFrom !== undefined && !(e.windowFrom <= e.issuedAt)) throw new Error("window can't start after the issue time");
+  if (e.t === "receipt" && e.planned && e.windowFrom !== undefined) throw new Error("a planned receipt has no window until start");
   if (e.t === "subtask") {
     checkAdjustments(e.adjustments, true);
     if (e.finalEstimate !== undefined && !(e.finalEstimate > 0)) throw new Error("final estimate must be > 0");
@@ -214,12 +223,13 @@ export function appendEvent(cfg: Pick<Config, "home">, e: ReceiptEvent): void {
 }
 
 const blank = (receipt: Receipt, claimed: boolean, start: number): ReceiptState => ({
-  receipt, claimed, windowStart: start, starts: claimed ? [{ sessionId: receipt.sessionId, at: start }] : [],
+  receipt, claimed, planned: false, windowStart: start, starts: claimed ? [{ sessionId: receipt.sessionId, at: start }] : [],
   finalEstimate: null, finalAt: null, finalBasis: null, adjustments: [], replans: [], extends: 0, closed: null, segments: [], windowTo: null, excluded: null, after: null,
 });
 
 export function readReceipts(cfg: Pick<Config, "home">): Map<string, ReceiptState> {
   const out = new Map<string, ReceiptState>();
+  const deleted = new Set<string>();
   const path = receiptsPath(cfg);
   if (!existsSync(path)) return out;
   for (const line of readFileSync(path, "utf8").split("\n")) {
@@ -227,7 +237,14 @@ export function readReceipts(cfg: Pick<Config, "home">): Map<string, ReceiptStat
     let e: ReceiptEvent;
     try { e = JSON.parse(line); } catch { continue; }
     if (!e || typeof e !== "object" || typeof e.id !== "string") continue;
-    if (e.t === "receipt") { out.set(e.id, blank(e, true, e.windowFrom ?? e.issuedAt)); continue; }
+    if (deleted.has(e.id)) continue;
+    if (e.t === "delete") { deleted.add(e.id); continue; }
+    if (e.t === "receipt") {
+      const st = blank(e, !e.planned, e.windowFrom ?? e.issuedAt);
+      st.planned = !!e.planned;
+      out.set(e.id, st);
+      continue;
+    }
     if (e.t === "subtask") {
       const { t: _t, at, finalEstimate, basis, adjustments, after, baseline, model, ...rest } = e;
       const receipt: Receipt = { ...rest, t: "receipt", issuedAt: at, sessionId: "", opener: "later", model: model ?? null, baseline: baseline ?? null, ruleVersion: "", dataCutoff: 0 };
@@ -260,6 +277,15 @@ export function readReceipts(cfg: Pick<Config, "home">): Map<string, ReceiptStat
       continue;
     }
     if (e.t === "remeasure") { if (st.closed) st.closed = { ...st.closed, actual: e.actual }; continue; }
+    if (e.t === "start") {
+      if (!st.planned || st.closed) continue;
+      st.planned = false;
+      st.claimed = true;
+      st.receipt = { ...st.receipt, sessionId: e.sessionId };
+      st.windowStart = e.windowFrom ?? e.at;
+      st.starts.push({ sessionId: e.sessionId, at: st.windowStart });
+      continue;
+    }
     if (st.closed) {
       // Closed receipts are final, except that a close can be undone and a paused one can be resumed.
       if (e.t === "reopen") st.closed = null;
@@ -286,6 +312,7 @@ export function readReceipts(cfg: Pick<Config, "home">): Map<string, ReceiptStat
     } else if (e.t === "extend") st.extends++;
     else if (e.t === "close") st.closed = { status: e.status, actual: e.actual, at: e.at };
   }
+  for (const [id, st] of out) if (deleted.has(id) || (st.receipt.parent && deleted.has(st.receipt.parent))) out.delete(id);
   return out;
 }
 

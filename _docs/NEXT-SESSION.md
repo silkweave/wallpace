@@ -2,7 +2,7 @@
 
 ## State (2026-12-10, after the review fixes)
 - P1-P3 committed, plus resume, corrections, computed finals, and the review fixes (`_docs/reviews/2026-12-10-response.md`). Plan: `_docs/plans/design-v1.md`.
-- Toolchain: Bun 1.4.5 + TypeScript 7.0.2. `bun run check` + `bun test` (95 tests). No lint/format yet.
+- Toolchain: Bun 1.4.5 + TypeScript 7.0.2. `bun run check` + `bun test` (98 tests). No lint/format yet.
 - Real store `~/.wallpace` (index rebuilt with `origins.yaml` peer patterns on 2026-12-10). Indexes all of `~/.claude/projects` (the WorkerDeck default profile).
 - **Plugin is a copy, not read in place:** `~/.claude/plugins/cache/wallpace/wallpace/<version>/`; skills run that copy's `src/cli.ts`. After skill or CLI changes: bump `.claude-plugin/plugin.json`, `claude plugin marketplace update wallpace && claude plugin update wallpace@wallpace`, then new sessions or `/reload-plugins`. `wallpace` on PATH (`bun link`) runs the repo itself: develop risky changes in a worktree while agents are collecting.
 
@@ -33,6 +33,11 @@
 - `receipts` ends with "Check these" for closed receipts with < 1 min measured or a close within 2 min of a resume; calibrate skill step 0 proposes the fix, estimate skill step 4 lists the self-corrections. `close` on a closed receipt points to reopen/amend.
 - Fixed on the way: a second resume counted the first window twice (a close freezes the combined actual; resume now replaces segments with it instead of appending). The real store had no double resume.
 - `amend --from` may not reach into an earlier (paused) segment; amending older segments isn't supported.
+
+## Planned receipts + delete (2026-12-10, built, 0.4.0)
+- From Box's 4-task prep: `estimate` opened windows while Toby was still deciding; Box hand-removed 7 records (backup `/tmp/wallpace-receipts-backup-20261210.jsonl`; log verified intact).
+- `estimate --plan` (no window), `start <id>` (window from the go prompt; `--from-now`), claims refused while the parent is planned, `close` of a planned receipt only `abandoned`; `delete <id>` (appended record; drops sub-tasks too). Default `estimate` still starts the clock (Toby may flip it).
+- Open design question (Toby): how to account a lead/liaison agent that orchestrates several tasks at once. Today: one batch parent with sub-tasks.
 
 ## Review fixes (2026-12-10, built)
 - All WP-Review/WP-Neon findings addressed, Neon preferred on conflicts; table in `_docs/reviews/2026-12-10-response.md`.

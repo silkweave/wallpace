@@ -286,3 +286,34 @@ describe("suspicious", () => {
     expect(suspicious(store, cfg, readReceipts(cfg).values()).some((x) => x.problem.includes("resuming"))).toBe(false);
   });
 });
+
+describe("planned receipts and delete", () => {
+  test("a planned receipt runs no clock until start; start anchors to the go prompt", () => {
+    write(new Trace("s1").prompt(0, "prepare four tasks").say(min(5)).prompt(min(8), "go").say(min(14)));
+    ingest(store, cfg);
+    appendEvent(cfg, receipt("r-p", min(2), { planned: true }));
+    let states = readReceipts(cfg);
+    expect(states.get("r-p")!.planned).toBe(true);
+    const [p0] = provisional(store, cfg, states.values(), T0 + min(7));
+    expect(p0).toMatchObject({ actual: null, settled: false });
+    expect(issueContext(store, "s1", T0 + min(3), states.values()).opener).toBe("first"); // planned doesn't count
+    expect(() => appendEvent(cfg, receipt("r-q", min(2), { planned: true, windowFrom: T0 }))).toThrow("planned");
+    const from = taskStart(store, cfg, "s1", T0 + min(9), windowFloor(states.values(), "s1", T0 + min(9)));
+    expect(from).toBe(T0 + min(8));
+    appendEvent(cfg, { t: "start", id: "r-p", at: T0 + min(9), sessionId: "s1", windowFrom: from });
+    states = readReceipts(cfg);
+    const [p] = provisional(store, cfg, states.values(), T0 + min(40));
+    expect(p!.actual).toMatchObject({ start: T0 + min(8), wallEngaged: min(6), humanPrompts: 1 });
+  });
+
+  test("delete removes a receipt and its sub-tasks from everything; later events are ignored", () => {
+    appendEvent(cfg, receipt("r-a", 0));
+    appendEvent(cfg, { t: "subtask", v: 1, id: "r-s", parent: "r-a", at: T0, scope: "part", kind: "feature", kindSource: "explicit", size: "M", clock: "task_time", unaidedGuess: min(5), predictedHumanPrompts: 0 });
+    appendEvent(cfg, receipt("r-b", min(1)));
+    appendEvent(cfg, { t: "delete", id: "r-a", at: T0 + min(2) });
+    appendEvent(cfg, { t: "final", id: "r-a", at: T0 + min(3), finalEstimate: min(9) });
+    const states = readReceipts(cfg);
+    expect([...states.keys()]).toEqual(["r-b"]);
+    expect(scoreReceipts(states.values()).status.issued).toBe(1);
+  });
+});
