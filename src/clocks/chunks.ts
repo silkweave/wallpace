@@ -92,6 +92,17 @@ function mainTurns(main: RecordFact[]): Turn[] {
   return turns;
 }
 
+/** Merge intervals of a normalized set whose gaps are ≤ `cap`. */
+function mergeWithin(set: IntervalSet, cap: number): IntervalSet {
+  const out: [number, number][] = [];
+  for (const [s, e] of set) {
+    const last = out.at(-1);
+    if (last && s - last[1] <= cap) last[1] = Math.max(last[1], e);
+    else out.push([s, e]);
+  }
+  return out;
+}
+
 const add = <K extends string>(o: Partial<Record<K, number>>, k: K, v: number) => { o[k] = (o[k] ?? 0) + v; };
 
 export type ClockConfig = Pick<Config, "idleCapMs" | "waitCategories">;
@@ -108,19 +119,26 @@ export function chunkSession(data: SessionData, cfg: ClockConfig): Chunk[] {
   return a.windows.map(([s, e], index) => ({ ...a.measure(s, e, (ts) => windowOf(ts) === index), index }));
 }
 
+/** Window clocks: a chunk's clocks plus time spent waiting on delegated work. */
+export type WindowClocks = Chunk & {
+  /** Time inside `delegated` spans with no agent work or external wait of this session's own (counted as engaged). */
+  delegatedWait: number;
+};
+
 /**
  * Clocks for an arbitrary window [s, e] of one session (e.g. a receipt), counting only engaged time inside it.
- * Events are attributed by timestamp within [s, e]. Returns null for a session without records.
+ * Events are attributed by timestamp within [s, e]. `delegated` spans (work handed to other sessions) count as
+ * engaged even where this session is idle. Returns null for a session without records.
  */
-export function measureWindow(data: SessionData, cfg: ClockConfig, s: number, e: number): Chunk | null {
+export function measureWindow(data: SessionData, cfg: ClockConfig, s: number, e: number, delegated: Interval[] = []): WindowClocks | null {
   const a = analyzeSession(data, cfg);
-  return a ? a.measure(s, e, (ts) => ts >= s && ts <= e) : null;
+  return a ? a.measure(s, e, (ts) => ts >= s && ts <= e, normalize(delegated)) : null;
 }
 
 interface Analysis {
   /** Chunk windows: contiguous engaged spans split at branch changes, plus lone prompts. */
   windows: Interval[];
-  measure(s: number, e: number, inWindow: (ts: number) => boolean): Chunk;
+  measure(s: number, e: number, inWindow: (ts: number) => boolean, delegated?: IntervalSet): WindowClocks;
 }
 
 function analyzeSession(data: SessionData, cfg: ClockConfig): Analysis | null {
@@ -184,18 +202,21 @@ function analyzeSession(data: SessionData, cfg: ClockConfig): Analysis | null {
   const allSub = union(...subActive.values());
   const firstPrompt = main.find((r) => r.kind === "prompt");
 
-  const measure = (s: number, e: number, inWindow: (ts: number) => boolean): Chunk => {
+  const measure = (s: number, e: number, inWindow: (ts: number) => boolean, delegated: IntervalSet = []): WindowClocks => {
     // Only engaged time inside the window counts. For a chunk window that is the whole window.
-    const span = intersect(engaged, [[s, e]]);
+    // Delegated spans join this session's activity across gaps ≤ cap (hand-off and pick-up latency).
+    const span = intersect(delegated.length ? mergeWithin(union(engaged, delegated), cap) : engaged, [[s, e]]);
     const within = (set: IntervalSet) => intersect(set, span);
     const ext = within(waitSet);
     const mainA = within(mainActive);
     const subA = within(allSub);
     const agentAll = union(mainA, subA);
     const agentA = subtract(agentAll, ext);
-    const human = subtract(within(union(humanStepSet, humanGaps)), union(ext, agentA));
+    // Delegated work outranks the user's gaps: the task was progressing elsewhere while this session waited.
+    const del = subtract(within(delegated), union(ext, agentA));
+    const human = subtract(within(union(humanStepSet, humanGaps)), union(ext, agentA, del));
     const wall = total(span);
-    const externalWait = total(ext), agentWork = total(agentA), humanInLoop = total(human);
+    const externalWait = total(ext), agentWork = total(agentA), humanInLoop = total(human), delegatedWait = total(del);
     let agentSummed = total(within(mainOwn));
     let subagents = 0;
     for (const set of subActive.values()) {
@@ -224,14 +245,14 @@ function analyzeSession(data: SessionData, cfg: ClockConfig): Analysis | null {
       projectHash: prompts[0]?.projectHash ?? firstPrompt?.projectHash ?? null,
       branchHash: prompts[0]?.branchHash ?? firstPrompt?.branchHash ?? null,
       wallEngaged: wall, agentWork, externalWait, humanInLoop,
-      unobserved: Math.max(0, wall - externalWait - agentWork - humanInLoop),
+      unobserved: Math.max(0, wall - externalWait - agentWork - humanInLoop - delegatedWait),
       agentSummed,
       parallelism: agentUnion > 0 ? agentSummed / agentUnion : 0,
       turns: prompts.length,
       humanPrompts: prompts.filter((r) => r.origin === "human").length,
       subagents, steps: stepCounts, stepTime, tokens,
       kind: label?.kind ?? null, size: label?.size ?? null, features: label?.features ?? null, model: firstMain?.model ?? null,
-      concurrentSessions: 0, concurrencyAvg: 0,
+      concurrentSessions: 0, concurrencyAvg: 0, delegatedWait,
     };
   };
   return { windows, measure };

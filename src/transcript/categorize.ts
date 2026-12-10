@@ -17,10 +17,16 @@ export function categorizeShell(command: string): Category {
   return "shell";
 }
 
+/**
+ * Shell tools: Claude Code's Bash, plus any MCP tool named like a shell runner (`mcp__<server>__shell_run`,
+ * `…__terminal_exec`, …), so harnesses that route shell commands through an MCP server are categorized too.
+ */
+export const isShellTool = (name: string): boolean => name === "Bash" || /^mcp__\w+__(shell|bash|terminal)_(run|write|exec)$/.test(name);
+
 /** Category from tool name and (transiently) its input. The input is never stored. */
 export function categorizeTool(name: string, input: unknown): Category {
   const command = typeof input === "object" && input !== null && "command" in input && typeof input.command === "string" ? input.command : undefined;
-  if (name === "Bash" || /^mcp__workerdeck__shell_(run|write)$/.test(name)) return command ? categorizeShell(command) : "shell";
+  if (isShellTool(name)) return command ? categorizeShell(command) : "shell";
   if (name === "AskUserQuestion") return "ask_user";
   if (name === "Agent" || name === "Task" || name === "SubagentHandback") return "agent";
   if (name === "Monitor") return "sleep";

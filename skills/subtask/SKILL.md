@@ -1,0 +1,26 @@
+---
+name: subtask
+description: Track a wallpace sub-task someone handed to you. Use when a hand-off message names a wallpace sub-task id (r-…).
+---
+
+# Track a wallpace sub-task
+
+Another agent split a task and handed part of it to you, with a sub-task id. Tracking it measures how long your part takes in this session; it costs two commands.
+
+1. **Before you start the work**, claim it for this session:
+
+   ```bash
+   bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" claim <subtask-id>
+   ```
+
+   It prints the estimate from the hand-off and, when there is history, a baseline. You don't need to estimate anything yourself.
+
+2. **When your part is finished** (and checked, or accepted if the hand-off asks for review), close it:
+
+   ```bash
+   bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" close <subtask-id> done
+   ```
+
+   Use `paused` if you stop unfinished and `abandoned` if the part is dropped. If you took a break of more than 15 minutes in the middle, run `close <subtask-id> merge` once per break before `done`.
+
+If `claim` says this session already holds the parent receipt, the work is measured there: skip both steps.

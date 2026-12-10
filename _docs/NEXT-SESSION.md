@@ -2,7 +2,7 @@
 
 ## State (2026-12-10, collection started)
 - P1-P3 committed; trial-run fixes committed on top (task_time clock, local marketplace, skill steps 3-4). Plan: `_docs/plans/design-v1.md`.
-- Toolchain: Bun 1.4.5 + TypeScript 7.0.2. `bun run check` + `bun test` (63 tests). No lint/format yet.
+- Toolchain: Bun 1.4.5 + TypeScript 7.0.2. `bun run check` + `bun test` (68 tests). No lint/format yet.
 - Real store `~/.wallpace` exists (3,515 files, ~5,800 chunks, 305 MB). Indexes all of `~/.claude/projects`, which is the WorkerDeck default profile (`~/.claude` → `~/.workerdeck/profiles/claude-personal`).
 - Plugin installed in the default profile: `claude plugin marketplace add ~/projects/ai/wallpace` + `claude plugin install wallpace@wallpace`. Read in place: skill edits are live in new sessions. `wallpace` on PATH via `bun link`. `${CLAUDE_SKILL_DIR}` resolves.
 
@@ -11,6 +11,13 @@
 - Unaided guess 3 h (3.3× high), baseline P50 23 min (2.4× low, inside P80 59 min), final 2 h (2.2× high). The agent moved away from the baseline and did worse.
 - Decisions (Toby): primary clock is `task_time` = `wall_engaged − human_in_loop`; the estimate skill starts from the baseline P50/P80 and adjusts only for a concrete, checkable reason; agents close their own receipts on completion (user approval recommended, depends on the user's way of work).
 - Backtest on task_time: pooled med|log| 0.94 (wall 0.82); best key still kind+opener+model, 0.74 (wall 0.76); bias −0.48 (wall −0.26): history over-predicts recent task time.
+
+## Sub-tasks (2026-12-10, built)
+- `wallpace subtask <receipt> --scope --guess` (lead) → id in the hand-off → `wallpace claim <id>` (worker, any other session) → `close <id> done`. Skills: estimate step 5 (lead), new `/wallpace:subtask` (worker).
+- Parent windows run through gaps covered by claimed sub-tasks' measured windows (`delegatedWait`, part of task_time); a parent can't settle while a sub-task is open. `receipts` shows a tree plus a team roll-up (elapsed, effort, parallelism); `score` reports tasks and sub-tasks separately.
+- Not covered: in-session sub-agents (same session id; measured in the parent), workers on harnesses without a transcript adapter (claimable, unmeasured).
+- Shell tools are now matched by pattern (`isShellTool`), no harness names in code; fixture renamed to `mcp__host__shell_*`.
+- First real test: Box (silkweave/stack) receipt `r-mxgwzzr7-or0h` was issued before sub-tasks existed; next team task there should use them (new session or `/reload-plugins` for the skill text).
 
 ## Next
 1. Keep using `/wallpace:estimate` on real tasks (~2 weeks), in new sessions so they get the current skill. Then **Gate 2**: `wallpace score` (each receipt on its own clock) and `wallpace score --clock task_time`.

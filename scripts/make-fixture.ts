@@ -10,7 +10,7 @@ import { Glob } from "bun";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { defaultConfig } from "../src/config.ts";
-import { categorizeTool } from "../src/transcript/categorize.ts";
+import { categorizeTool, isShellTool } from "../src/transcript/categorize.ts";
 
 const [sessionId, name] = process.argv.slice(2);
 if (!sessionId || !name) throw new Error("usage: make-fixture <session-id> <name>");
@@ -41,8 +41,7 @@ const shift = (ts: string) => new Date(Date.parse(ts) - firstTs + EPOCH).toISOSt
 
 function sanitizeTool(c: any): any {
   const category = categorizeTool(c.name, c.input);
-  const keepName = !c.name.startsWith("mcp__") || /^mcp__workerdeck__shell_(run|write)$/.test(c.name);
-  const name = keepName ? c.name : category === "browser" ? "mcp__shuttle__click" : "mcp__tool__call";
+  const name = isShellTool(c.name) ? (c.name.startsWith("mcp__") ? `mcp__host__${c.name.split("__")[2]}` : c.name) : !c.name.startsWith("mcp__") ? c.name : category === "browser" ? "mcp__shuttle__click" : "mcp__tool__call";
   const input: Record<string, unknown> = {};
   if (REPRESENTATIVE[category]) input.command = REPRESENTATIVE[category];
   if (c.input?.run_in_background === true) input.run_in_background = true;

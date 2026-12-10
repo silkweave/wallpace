@@ -60,4 +60,16 @@ bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" close <receipt> done
 
 Closing right away freezes the exact window, so the measured time is the cleanest it can be. Close once the user has accepted the work (they approved it, confirmed it works, or asked you to commit) if they work that way; if they leave it to you, close when the work is complete and checked. Use `paused` if the task stops unfinished and `abandoned` if it is dropped.
 
-If the work continued in a later chunk (after a break of more than 15 minutes), run `close <receipt> merge` once per later chunk before `done`. Receipts left open are asked about at the next estimate.
+If the work continued in a later chunk (after a break of more than 15 minutes that no open sub-task covered), run `close <receipt> merge` once per later chunk before `done`. Receipts left open are asked about at the next estimate.
+
+## 5. Hand parts of the task to other agents (optional)
+
+When you give part of this task to an agent in **another session** (a teammate agent, another CLI, another machine), declare it as a sub-task first, with your own estimate for that part:
+
+```bash
+bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" subtask <receipt> --scope "<one line>" --guess <minutes>
+```
+
+Put the line it prints into your hand-off message, so the other agent claims the sub-task when it starts and closes it when it finishes. While sub-tasks are open, your receipt keeps running through your waits for them; you don't need to `merge`. Close your own receipt after the sub-tasks are closed.
+
+Don't declare sub-tasks for sub-agents you start inside this session: their work is already measured in your receipt.

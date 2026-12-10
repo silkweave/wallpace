@@ -17,12 +17,12 @@ Plugin (Claude Code first, portable to other agent harnesses) that helps agents 
   - `store/` — `schema.ts` (**persisted-field allowlist**, every insert is checked), `db.ts` (SQLite index, rebuilt on `SCHEMA_VERSION` bump).
   - `rules/` — `engine.ts` (pure: rules YAML → kind + S/M/L + matched rule ids), `lint.ts` (pattern linter).
   - `baseline.ts` — units, quantile groups, hierarchical lookup; `backtest.ts` — chronological session-grouped folds, estimators, log pinball.
-  - `receipts.ts` — append-only `receipts.jsonl` (receipt / final / extend / close events), provisional actuals per receipt window, paired scoring.
+  - `receipts.ts` — append-only `receipts.jsonl` (receipt / subtask / claim / final / extend / close events), delegated-wait windows, team roll-up, provisional actuals per receipt window, paired scoring.
   - `calibrate.ts` — digest (prompt samples printed in-session, never stored), `rules diff` (relabel into `<home>/candidate/`, compare coverage + backtest), `rules apply`.
-  - `ingest.ts` — incremental transcript ingest + rechunk (prompts labelled in memory; a rules change rebuilds the index); `cli.ts` — `wallpace ingest | chunks | classify | baseline | backtest | estimate | final | receipts | close | score | digest | rules`.
-- `.claude-plugin/plugin.json` + `marketplace.json` (local marketplace: `claude plugin marketplace add <repo>`) + `skills/estimate`, `skills/calibrate` — the Claude Code plugin (skills call `bun ${CLAUDE_SKILL_DIR}/../../src/cli.ts`).
+  - `ingest.ts` — incremental transcript ingest + rechunk (prompts labelled in memory; a rules change rebuilds the index); `cli.ts` — `wallpace ingest | chunks | classify | baseline | backtest | estimate | final | subtask | claim | receipts | close | score | digest | rules`.
+- `.claude-plugin/plugin.json` + `marketplace.json` (local marketplace: `claude plugin marketplace add <repo>`) + `skills/estimate`, `skills/subtask` (worker side of a hand-off), `skills/calibrate` — the Claude Code plugin (skills call `bun ${CLAUDE_SKILL_DIR}/../../src/cli.ts`).
 - `rules/default.yaml` — shipped rules; `~/.wallpace/rules.yaml` (or `WALLPACE_RULES`) replaces it.
-- `test/` — trap tests (`clocks.test.ts`), store/leak/label tests (`ingest.test.ts`), `rules.test.ts`, `baseline.test.ts`, 10 hand-verified real traces (`traces.test.ts`, `fixtures/traces/`).
+- `test/` — trap tests (`clocks.test.ts`), store/leak/label tests (`ingest.test.ts`), `rules.test.ts`, `baseline.test.ts`, `receipts.test.ts`, `subtasks.test.ts`, 10 hand-verified real traces (`traces.test.ts`, `fixtures/traces/`).
 - `scripts/make-fixture.ts` — sanitize a real session into a committed fixture (no text, ids remapped); `scripts/timeline.ts` — print a fixture as a ms timeline.
 
 ## Goals
@@ -41,6 +41,7 @@ Plugin (Claude Code first, portable to other agent harnesses) that helps agents 
 - Capture transcript-first; silent hooks (no stdout) arrive with the statusLine mod (M2).
 - 2026-12-09: design-v1 approved: chunks + explicit receipts as units, `wall_engaged` primary clock, `(kind, size, model)` baselines, auto-close receipts with lazy reconciliation, paired scoring (no RCT), issue-time features only. Pilot P1-P3 ≈ 5-6.5 session hours.
 - 2026-12-10: Primary clock is `task_time` = `wall_engaged − human_in_loop`: estimates exclude time waiting on the user (approvals, questions, replies); the user's share is `predicted_human_prompts`. Units are chunks with ≥ 60 s of task time. Receipts carry their clock.
+- 2026-12-10: Sub-tasks: a receipt holder declares sub-tasks, workers in other sessions claim them by id (plain text in the hand-off, any harness); waits on open sub-tasks count as delegated wait and don't split the parent; roll-up gives elapsed, effort, parallelism.
 - 2026-12-10: The estimate skill starts from the baseline P50/P80 (adjust only for a concrete, checkable reason); agents close their own receipts on completion.
 - 2026-12-09: After Gate 1 + WP-Neon review: baseline key `(kind, opener, model)` → `(kind, opener)` → `kind` → pooled on chunks ≥ 60 s; prompt-derived size dropped from the key (agent-judged size stays on receipts); receipts carry `predicted_human_prompts`; P3 builds receipts first.
 
@@ -49,7 +50,8 @@ Plugin (Claude Code first, portable to other agent harnesses) that helps agents 
 - Never persist prompt text, tool inputs/outputs or raw paths. New stored fields go through `src/store/schema.ts`; the leak test must stay green.
 - Use `WALLPACE_HOME` / `WALLPACE_TRANSCRIPTS` / `WALLPACE_RULES` to point at a scratch store when experimenting.
 - Prompt text may be read only transiently (rules engine, calibration digest); only labels and rule ids are stored. Rule ids come from the rules file, never from text.
-- The one stored text field is a receipt's `scope`: an agent-written line of ≤ 120 chars in `receipts.jsonl`.
+- The one stored text field is a receipt's or sub-task's `scope`: an agent-written line of ≤ 120 chars in `receipts.jsonl`.
+- Stay harness-neutral: no harness- or product-specific names in code, skills or public docs (shell tools are matched by pattern in `categorize.ts`).
 
 - Instruction file is `AGENTS.md` only. Do not create `CLAUDE.md`.
 - Start each session by reading `_docs/NEXT-SESSION.md`; update it at wrapup.
