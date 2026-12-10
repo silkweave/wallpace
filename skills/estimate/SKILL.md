@@ -34,19 +34,19 @@ bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" close <receipt> done|merge|paused|aba
 
 ## 3. Give the estimate and record it
 
-**Start from the baseline, not from your guess.** The baseline is measured history of how long this kind of work actually took here; your guess is the assumption being tested against it. Both are recorded and scored against the actual time, so departing from the baseline needs a better reason than a feeling that "this task is bigger than usual".
+**The estimate is the baseline, not a compromise with your guess.** Agents' unaided guesses run several times too high; the output shows your own track record. Your guess is already recorded as such, so don't fold it into the estimate: a number between your guess and the baseline is the most common way estimates go wrong.
 
-- Default: give the baseline P50 and P80 as your estimate.
-- Move away from it only for a concrete, checkable reason about this task (e.g. "two separate native builds, each about 10 minutes", "needs a deploy and a CI run"), and keep the P50 within the baseline P80 unless that reason clearly adds more time than the whole baseline.
-- Say in one line whether you used the baseline as is or adjusted it, and why.
-
-Tell the user a P50 and a P80 ("about 20 minutes, 45 at worst"), in minutes or hours of session time.
-
-Then record the number you told the user (your P50, in minutes):
+The final is computed, not typed. Pick one:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" final <receipt> <minutes>
+bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" final <receipt>                                 # baseline P50 as is (the default)
+bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" final <receipt> --p80                           # a named risk makes the slow case likely
+bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" final <receipt> --adjust build:+20 --adjust known-fix:-5
 ```
+
+Adjust only for a concrete, checkable fact about this task, with a fixed code and the minutes it adds or removes (`final --codes` lists them: waits on builds, CI, deploys, long test runs, external systems, browser passes, migrations, several separate parts; or less time for a one-line change, an already identified fix, mechanical edits, work partly done). Size the minutes from the fact ("two native builds of about 10 minutes" → `build:+20`), not from how big the task feels. Each code is scored against the actual time.
+
+The command prints the sentence to give the user. Use it as is: it states the estimate, the worst case, and your unaided guess next to how far your guesses have been off, so the user sees your gut and the evidence side by side.
 
 The actual time is measured from the transcript; you don't track it.
 

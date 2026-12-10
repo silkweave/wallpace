@@ -8,7 +8,7 @@ import { defaultConfig, loadRules } from "./config.ts";
 import { ingest } from "./ingest.ts";
 import { classify, KINDS, SIZES, type Kind, type Size } from "./rules/engine.ts";
 import {
-  appendEvent, combineActuals, currentBaseline, EXCLUDE_REASONS, issueContext, newId, provisional, readHistory, readReceipts, remeasure, rollUp,
+  ADJUSTMENTS, appendEvent, combineActuals, composeFinal, scoreAdjustments, trackRecord, type Adjustment, type AdjustCode, currentBaseline, EXCLUDE_REASONS, issueContext, newId, provisional, readHistory, readReceipts, remeasure, rollUp,
   scoreReceipts, SCOPE_MAX, suspicious, type Actual, type CloseStatus, type ExcludeReason, type Provisional, type Receipt, type ReceiptState,
 } from "./receipts.ts";
 import { Store } from "./store/db.ts";
@@ -22,7 +22,9 @@ function usage(): never {
   console.error(`usage: wallpace <command>
   ingest | chunks [n] | classify | baseline | backtest [--min <sec>]   (all: [--clock task_time|wall_engaged])
   estimate --scope "<one line>" --guess <min> --size S|M|L --prompts <n> [--kind <kind>] [--session <id>]
-  final <receipt> <min>          record the estimate given to the user
+  final <receipt> [--p80] [--adjust <code>:±<min>]...
+                                 record the estimate given to the user: the baseline P50 as is (default), its P80
+                                 for a named risk, moved only by coded adjustments (codes: wallpace final --codes)
   subtask <receipt> --scope "<one line>" --guess <min> [--size S|M|L] [--prompts <n>] [--kind <kind>]
                                  declare a sub-task for another session; prints the id to hand over
   claim <subtask> [--session <id>]  bind a handed-over sub-task to this session (start its window)
@@ -52,6 +54,10 @@ const clock: Clock = clockFlag ?? DEFAULT_CLOCK;
 const clockName = (c: Clock) => (c === "task_time" ? "task time" : "engaged");
 const limit = flag("--limit");
 const opt = { scope: flag("--scope"), guess: flag("--guess"), size: flag("--size"), prompts: flag("--prompts"), kind: flag("--kind"), session: flag("--session") };
+const adjustArgs: string[] = [];
+for (let i = argv.indexOf("--adjust"); i >= 0; i = argv.indexOf("--adjust")) adjustArgs.push(argv.splice(i, 2)[1] ?? "");
+const p80 = argv.includes("--p80") ? (argv.splice(argv.indexOf("--p80"), 1), true) : false;
+const listCodes = argv.includes("--codes") ? (argv.splice(argv.indexOf("--codes"), 1), true) : false;
 const timeOpt = { from: flag("--from"), to: flag("--to") };
 const reasonOpt = flag("--reason");
 const historyOf = flag("--history");
@@ -79,6 +85,24 @@ function parseTime(s: string, now = Date.now()): number {
 }
 
 const clockTime = (t: number) => new Date(t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+const CODE_HELP: Record<AdjustCode, string> = {
+  build: "a slow build to wait for (native, container, release)", ci: "a CI run to wait for", deploy: "a deploy to wait for",
+  "test-suite": "a long test suite run", external: "work in an external system (store review, DNS, vendor console)",
+  browser: "a manual browser or device pass", migration: "a migration or rehearsal on real data",
+  "multi-part": "several separate parts, each a task of its own", "small-change": "one or two lines in a known place",
+  "known-fix": "the fix is already identified, only to apply and check", mechanical: "repetitive edits by a known pattern",
+  "partly-done": "part of the work is already done",
+};
+const codesText = () => (Object.keys(ADJUSTMENTS) as AdjustCode[]).map((c) => `  ${c} (${ADJUSTMENTS[c] > 0 ? "+" : "-"}): ${CODE_HELP[c]}`).join("\n");
+
+function trackLine(states: Iterable<ReceiptState>, model: string | null): string {
+  const t = trackRecord(states, model);
+  if (t.n === 0) return "Your track record: none yet.";
+  const g = t.guessFactor >= 1 ? `${t.guessFactor.toFixed(1)}× high` : `${(1 / t.guessFactor).toFixed(1)}× low`;
+  const adj = t.adjusted ? `; moving off the baseline made the estimate worse in ${t.worse} of ${t.adjusted}` : "";
+  return `Your track record (${t.n} done receipt${t.n > 1 ? "s" : ""}${t.model ? `, ${t.model}` : ", all models"}): unaided guesses ran ${g}${adj}.`;
+}
 
 function actualText(r: Receipt, a: Actual): string {
   const del = a.delegatedWait ? `, ${fmt(a.delegatedWait)} delegated` : "";
@@ -240,16 +264,37 @@ try {
         warnings.push("history tends to over-predict recent work slightly");
         console.log(`Notes: ${warnings.join("; ")}.`);
       } else console.log("No baseline yet (no history).");
-      console.log(`Record the estimate you give the user: wallpace final ${receipt.id} <minutes>`);
+      console.log(trackLine(states.values(), model));
+      console.log(`Record your estimate: wallpace final ${receipt.id}  (baseline P50 as is; add --p80 for a named risk, --adjust <code>:±<min> for a concrete reason)`);
+      console.log(`Adjustment codes:\n${codesText()}`);
       break;
     }
     case "final": {
+      if (listCodes) { console.log(codesText()); break; }
       const states = readReceipts(cfg);
-      if (!arg || !states.has(arg)) fail(`unknown receipt ${arg ?? ""}`);
-      const min = Number(arg2);
-      if (!(min > 0)) fail("usage: wallpace final <receipt> <minutes>");
-      appendEvent(cfg, { t: "final", id: arg, at: Date.now(), finalEstimate: Math.round(min * 60_000) });
-      console.log(`${arg}: final estimate ${fmt(min * 60_000)} recorded.`);
+      const st = arg ? states.get(arg) : undefined;
+      if (!st) fail(`unknown receipt ${arg ?? ""}`);
+      if (arg2 !== undefined) fail("the final is computed, not typed: use the baseline P50 as is, --p80, or --adjust <code>:±<min> (codes: wallpace final --codes)");
+      const adjustments: Adjustment[] = adjustArgs.map((x) => {
+        const m = /^([a-z-]+):([+-]\d+(?:\.\d+)?)$/.exec(x);
+        if (!m) fail(`--adjust ${x}: expected <code>:+<min> or <code>:-<min>`);
+        const code = m[1] as AdjustCode;
+        const dir = (ADJUSTMENTS as Record<string, number>)[code];
+        if (dir === undefined) fail(`unknown adjustment code ${m[1]}; codes:\n${codesText()}`);
+        const ms = Math.round(Number(m[2]) * 60_000);
+        if (Math.sign(ms) !== dir) fail(`${code} can only ${dir > 0 ? "add" : "remove"} time (${dir > 0 ? "+" : "-"}<min>)`);
+        return { code, ms };
+      });
+      if (new Set(adjustments.map((a) => a.code)).size < adjustments.length) fail("each adjustment code once");
+      const c = composeFinal(st.receipt, p80 ? "p80" : "p50", adjustments);
+      appendEvent(cfg, { t: "final", id: st.receipt.id, at: Date.now(), finalEstimate: c.final, basis: c.basis, adjustments });
+      const b = st.receipt.baseline;
+      const how = c.basis === "guess" ? "no baseline: your guess" : `baseline ${c.basis.toUpperCase()} ${fmt(c.basis === "p80" ? b!.p80 : b!.p50)}`;
+      console.log(`${st.receipt.id}: final ${fmt(c.final)} (${how}${adjustments.map((a) => ` ${a.ms > 0 ? "+" : "-"} ${fmt(Math.abs(a.ms))} ${a.code}`).join("")}).`);
+      if (b && c.final > b.p80) console.log(`Note: above the baseline P80 (${fmt(b.p80)}); that needs adjustments that clearly add more than the whole baseline.`);
+      const t = trackRecord(states.values(), st.receipt.model);
+      const gut = t.n ? ` My unaided guess was ${fmt(st.receipt.unaidedGuess)}; my unaided guesses have run ${t.guessFactor >= 1 ? `${t.guessFactor.toFixed(1)}× high` : `${(1 / t.guessFactor).toFixed(1)}× low`} (${t.n} tasks).` : "";
+      console.log(`Tell the user, in these words: "${c.worst > c.final ? `About ${fmt(c.final)}, ${fmt(c.worst)} at worst` : `About ${fmt(c.final)}, planning for the slow case`} (wallpace${c.basis === "guess" ? ", no history yet" : ""}).${gut}"`);
       break;
     }
     case "receipts": {
@@ -260,7 +305,7 @@ try {
           const what = e.t === "receipt" ? `issued in ${e.sessionId.slice(0, 8)}: "${e.scope}", guess ${fmt(e.unaidedGuess)}, baseline P50 ${e.baseline ? fmt(e.baseline.p50) : "–"}`
             : e.t === "subtask" ? `sub-task ${e.id} declared: "${e.scope}", guess ${fmt(e.unaidedGuess)}`
             : e.t === "claim" ? `claimed in ${e.sessionId.slice(0, 8)}`
-            : e.t === "final" ? `final estimate ${fmt(e.finalEstimate)}`
+            : e.t === "final" ? `final estimate ${fmt(e.finalEstimate)}${e.basis ? ` (${e.basis}${(e.adjustments ?? []).map((a) => ` ${a.ms > 0 ? "+" : "-"}${fmt(Math.abs(a.ms))} ${a.code}`).join("")})` : " (typed)"}`
             : e.t === "extend" ? "merged next chunk"
             : e.t === "close" ? `closed ${e.status}${e.actual ? `: window ${clockTime(e.actual.start)} → ${clockTime(e.actual.end)}, ${fmt(e.actual.wallEngaged - e.actual.humanInLoop)} task time, ${e.actual.humanPrompts} prompts` : ""}`
             : e.t === "resume" ? `resumed in ${e.sessionId.slice(0, 8)}, window from ${clockTime(e.at)}`
@@ -450,6 +495,12 @@ try {
         console.log(`\n${s.n} done ${label}:\n  ${guessLabel} ${f(s.guess)}\n  baseline P50    ${f(s.baseline)}\n  final estimate  ${f(s.final)}`);
         console.log(`  baseline P80 coverage ${Number.isFinite(s.baselineCover80) ? `${(s.baselineCover80 * 100).toFixed(0)}%` : "–"}; predicted prompts ${f(s.prompts)}`);
       }
+      const adj = scoreAdjustments(all);
+      if (adj.length) {
+        console.log("\nadjustments (receipts using the code; final vs plain baseline P50):");
+        for (const a of adj) console.log(`  ${a.code.padEnd(13)} n ${String(a.n).padStart(3)}  final ${f(a.final)}  baseline ${f(a.baseline)}`);
+      }
+      console.log("\n" + trackLine(all, null));
       break;
     }
     case "digest": {

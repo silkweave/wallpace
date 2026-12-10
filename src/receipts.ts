@@ -68,6 +68,19 @@ export interface Claim {
 
 export type CloseStatus = "done" | "paused" | "abandoned";
 
+/**
+ * The only ways to move a final estimate off the baseline: fixed codes for concrete, checkable reasons, each with
+ * the direction it may move the estimate (+1 adds time, -1 removes it). The final is computed, never typed.
+ */
+export const ADJUSTMENTS = {
+  build: 1, ci: 1, deploy: 1, "test-suite": 1, external: 1, browser: 1, migration: 1, "multi-part": 1,
+  "small-change": -1, "known-fix": -1, mechanical: -1, "partly-done": -1,
+} as const;
+export type AdjustCode = keyof typeof ADJUSTMENTS;
+export interface Adjustment { code: AdjustCode; ms: number }
+/** What the final starts from: the baseline P50 (default), its P80 (named risk), or the guess when there is no baseline. */
+export type FinalBasis = "p50" | "p80" | "guess";
+
 /** Why a receipt is left out of scoring. Fixed codes only: no free text is stored. */
 export const EXCLUDE_REASONS = ["scope-changed", "mismeasured", "test", "duplicate"] as const;
 export type ExcludeReason = (typeof EXCLUDE_REASONS)[number];
@@ -76,7 +89,8 @@ export type ReceiptEvent =
   | Receipt
   | SubtaskDecl
   | Claim
-  | { t: "final"; id: string; at: number; finalEstimate: number }
+  /** `basis` and `adjustments` are absent on early, free-typed finals. */
+  | { t: "final"; id: string; at: number; finalEstimate: number; basis?: FinalBasis; adjustments?: Adjustment[] }
   | { t: "extend"; id: string; at: number }
   | { t: "close"; id: string; at: number; status: CloseStatus; actual: Actual | null }
   /** Reopen a paused receipt with a new window in `sessionId` (any session, e.g. the next one). */
@@ -97,6 +111,8 @@ export interface ReceiptState {
   /** False for a declared sub-task nobody has claimed yet. */
   claimed: boolean;
   finalEstimate: number | null;
+  /** How the final was composed; empty for early free-typed finals. */
+  adjustments: Adjustment[];
   /** Number of following chunks merged into this receipt's window. */
   extends: number;
   closed: { status: CloseStatus; actual: Actual | null; at: number } | null;
@@ -119,6 +135,15 @@ function checkEvent(e: ReceiptEvent): void {
   if ((e.t === "claim" || e.t === "resume") && !ID_RE.test(e.sessionId)) throw new Error("session id not id-like");
   if (e.t === "subtask" && !ID_RE.test(e.parent)) throw new Error("parent id not id-like");
   if (e.t === "exclude" && !(EXCLUDE_REASONS as readonly string[]).includes(e.reason)) throw new Error(`reason must be one of ${EXCLUDE_REASONS.join(", ")}`);
+  if (e.t === "final") {
+    if (!(e.finalEstimate > 0)) throw new Error("final estimate must be > 0");
+    if (e.basis !== undefined && !["p50", "p80", "guess"].includes(e.basis)) throw new Error("unknown final basis");
+    for (const a of e.adjustments ?? []) {
+      const dir = (ADJUSTMENTS as Record<string, number>)[a.code];
+      if (dir === undefined) throw new Error(`unknown adjustment ${a.code}`);
+      if (!Number.isFinite(a.ms) || Math.sign(a.ms) !== dir) throw new Error(`adjustment ${a.code} must be ${dir > 0 ? "+" : "-"}minutes`);
+    }
+  }
   if (e.t === "amend") {
     if (e.from === undefined && e.to === undefined) throw new Error("amend needs from and/or to");
     if ([e.from, e.to].some((x) => x !== undefined && !Number.isFinite(x))) throw new Error("amend times must be numbers");
@@ -147,11 +172,11 @@ export function readReceipts(cfg: Pick<Config, "home">): Map<string, ReceiptStat
     if (!line) continue;
     let e: ReceiptEvent;
     try { e = JSON.parse(line); } catch { continue; }
-    if (e.t === "receipt") { out.set(e.id, { receipt: e, claimed: true, finalEstimate: null, extends: 0, closed: null, segments: [], windowTo: null, excluded: null }); continue; }
+    if (e.t === "receipt") { out.set(e.id, { receipt: e, claimed: true, finalEstimate: null, adjustments: [], extends: 0, closed: null, segments: [], windowTo: null, excluded: null }); continue; }
     if (e.t === "subtask") {
       const { t: _t, at, ...rest } = e;
       const receipt: Receipt = { ...rest, t: "receipt", issuedAt: at, sessionId: "", opener: "first", model: null, baseline: null, ruleVersion: "", dataCutoff: 0 };
-      out.set(e.id, { receipt, claimed: false, finalEstimate: null, extends: 0, closed: null, segments: [], windowTo: null, excluded: null });
+      out.set(e.id, { receipt, claimed: false, finalEstimate: null, adjustments: [], extends: 0, closed: null, segments: [], windowTo: null, excluded: null });
       continue;
     }
     const st = out.get(e.id);
@@ -159,7 +184,16 @@ export function readReceipts(cfg: Pick<Config, "home">): Map<string, ReceiptStat
     // Corrections apply whether the receipt is open or closed.
     if (e.t === "exclude") { st.excluded = e.reason; continue; }
     if (e.t === "include") { st.excluded = null; continue; }
-    if (e.t === "amend") {
+    if (e.t === "final") {
+    if (!(e.finalEstimate > 0)) throw new Error("final estimate must be > 0");
+    if (e.basis !== undefined && !["p50", "p80", "guess"].includes(e.basis)) throw new Error("unknown final basis");
+    for (const a of e.adjustments ?? []) {
+      const dir = (ADJUSTMENTS as Record<string, number>)[a.code];
+      if (dir === undefined) throw new Error(`unknown adjustment ${a.code}`);
+      if (!Number.isFinite(a.ms) || Math.sign(a.ms) !== dir) throw new Error(`adjustment ${a.code} must be ${dir > 0 ? "+" : "-"}minutes`);
+    }
+  }
+  if (e.t === "amend") {
       if (!st.claimed) continue;
       if (e.from !== undefined) st.receipt = { ...st.receipt, issuedAt: e.from };
       if (e.to !== undefined) st.windowTo = e.to;
@@ -184,7 +218,7 @@ export function readReceipts(cfg: Pick<Config, "home">): Map<string, ReceiptStat
       const { t: _t, id: _id, at, ...ctx } = e;
       st.receipt = { ...st.receipt, ...ctx, issuedAt: at };
       st.claimed = true;
-    } else if (e.t === "final") st.finalEstimate = e.finalEstimate;
+    } else if (e.t === "final") { st.finalEstimate = e.finalEstimate; st.adjustments = e.adjustments ?? []; }
     else if (e.t === "extend") st.extends++;
     else if (e.t === "close") st.closed = { status: e.status, actual: e.actual, at: e.at };
   }
@@ -333,6 +367,59 @@ export function suspicious(cfg: Pick<Config, "home">, states: Iterable<ReceiptSt
       out.push({ id, problem: "closed within 2 min of resuming (work likely done before the resume)", fix: `wallpace amend ${id} --from <when the work started>` });
   }
   return out;
+}
+
+/**
+ * The final estimate from a basis plus adjustments, and the worst case to quote with it (the baseline P80 moved
+ * by the same adjustments, never below the final). Without a baseline the basis is the unaided guess.
+ */
+export function composeFinal(r: Pick<Receipt, "baseline" | "unaidedGuess">, basis: "p50" | "p80", adjustments: Adjustment[]): { basis: FinalBasis; final: number; worst: number } {
+  const delta = adjustments.reduce((n, a) => n + a.ms, 0);
+  const b = r.baseline;
+  const used: FinalBasis = b ? basis : "guess";
+  const start = b ? (basis === "p80" ? b.p80 : b.p50) : r.unaidedGuess;
+  const final = Math.max(60_000, Math.round(start + delta));
+  return { basis: used, final, worst: Math.max(final, Math.round((b?.p80 ?? final) + delta)) };
+}
+
+export interface TrackRecord {
+  n: number;
+  /** Model the record is for, or null when it pools all models (too few receipts for this one). */
+  model: string | null;
+  /** Typical unaided guess ÷ actual (geometric median); > 1 means guesses run high. */
+  guessFactor: number;
+  /** Receipts whose final moved off the baseline P50, and how many of those ended further from the actual. */
+  adjusted: number; worse: number;
+}
+
+const MIN_OWN_RECORD = 3;
+
+/** How the agent's own estimates have fared on closed `done` receipts (own clock), for the model when it has enough. */
+export function trackRecord(states: Iterable<ReceiptState>, model: string | null): TrackRecord {
+  const done = [...states].filter((s) => !s.excluded && !s.receipt.parent && s.closed?.status === "done" && s.closed.actual && clockValue(s.receipt.clock, s.closed.actual) > 0);
+  const own = done.filter((s) => s.receipt.model === model);
+  const rows = own.length >= MIN_OWN_RECORD ? own : done;
+  const act = (s: ReceiptState) => clockValue(s.receipt.clock, s.closed!.actual!);
+  const logs = rows.map((s) => Math.log(s.receipt.unaidedGuess / act(s))).sort((a, b) => a - b);
+  const moved = rows.filter((s) => s.receipt.baseline && s.finalEstimate && s.finalEstimate !== s.receipt.baseline.p50);
+  const err = (est: number, s: ReceiptState) => Math.abs(Math.log(act(s) / est));
+  return {
+    n: rows.length, model: own.length >= MIN_OWN_RECORD ? model : null,
+    guessFactor: rows.length ? Math.exp(quantile(logs, 0.5)) : NaN,
+    adjusted: moved.length, worse: moved.filter((s) => err(s.finalEstimate!, s) > err(s.receipt.baseline!.p50, s)).length,
+  };
+}
+
+/** Per adjustment code: how often it was used and how the final compared with the plain baseline P50 on those receipts. */
+export function scoreAdjustments(states: Iterable<ReceiptState>): { code: AdjustCode; n: number; final: number; baseline: number }[] {
+  const done = [...states].filter((s) => !s.excluded && s.closed?.status === "done" && s.closed.actual && s.receipt.baseline && s.finalEstimate && clockValue(s.receipt.clock, s.closed.actual) > 0);
+  const med = (xs: number[]) => quantile(xs.sort((a, b) => a - b), 0.5);
+  return (Object.keys(ADJUSTMENTS) as AdjustCode[]).flatMap((code) => {
+    const rows = done.filter((s) => s.adjustments.some((a) => a.code === code));
+    if (rows.length === 0) return [];
+    const err = (est: number, s: ReceiptState) => Math.abs(Math.log(clockValue(s.receipt.clock, s.closed!.actual!) / est));
+    return [{ code, n: rows.length, final: med(rows.map((s) => err(s.finalEstimate!, s))), baseline: med(rows.map((s) => err(s.receipt.baseline!.p50, s))) }];
+  });
 }
 
 export interface Effort { elapsed: number; own: number; subtasks: number; total: number; parallelism: number }

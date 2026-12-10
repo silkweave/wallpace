@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultConfig } from "../src/config.ts";
 import { ingest } from "../src/ingest.ts";
-import { appendEvent, issueContext, provisional, readHistory, readReceipts, remeasure, scoreReceipts, suspicious, type Receipt } from "../src/receipts.ts";
+import { appendEvent, composeFinal, issueContext, scoreAdjustments, trackRecord, provisional, readHistory, readReceipts, remeasure, scoreReceipts, suspicious, type Receipt } from "../src/receipts.ts";
 import { parseRules } from "../src/rules/engine.ts";
 import { Store } from "../src/store/db.ts";
 import { min, sec, T0, Trace } from "./helpers.ts";
@@ -244,6 +244,50 @@ describe("receipts", () => {
       const sus = suspicious(cfg, readReceipts(cfg).values());
       expect(sus.map((x) => x.problem)).toEqual([expect.stringContaining("resuming")]);
       expect(sus[0]!.fix).toContain("amend r-a --from");
+    });
+  });
+
+  describe("final estimate", () => {
+    const base = receipt("r-a", 0); // baseline P50 10m, P80 30m, guess 20m
+
+    test("composed from the baseline and coded adjustments, never typed", () => {
+      expect(composeFinal(base, "p50", [])).toEqual({ basis: "p50", final: min(10), worst: min(30) });
+      expect(composeFinal(base, "p50", [{ code: "build", ms: min(15) }, { code: "known-fix", ms: -min(3) }])).toEqual({ basis: "p50", final: min(22), worst: min(42) });
+      expect(composeFinal(base, "p80", [])).toEqual({ basis: "p80", final: min(30), worst: min(30) });
+      expect(composeFinal(base, "p50", [{ code: "small-change", ms: -min(30) }]).final).toBe(min(1)); // floor
+      expect(composeFinal({ ...base, baseline: null }, "p50", []).basis).toBe("guess");
+    });
+
+    test("adjustments are validated: known code, allowed direction", () => {
+      appendEvent(cfg, base);
+      expect(() => appendEvent(cfg, { t: "final", id: "r-a", at: T0, finalEstimate: min(25), basis: "p50", adjustments: [{ code: "build", ms: min(15) }] })).not.toThrow();
+      expect(() => appendEvent(cfg, { t: "final", id: "r-a", at: T0, finalEstimate: min(5), basis: "p50", adjustments: [{ code: "build", ms: -min(5) }] })).toThrow("must be +");
+      expect(() => appendEvent(cfg, { t: "final", id: "r-a", at: T0, finalEstimate: min(5), basis: "p50", adjustments: [{ code: "vibes" as never, ms: min(5) }] })).toThrow("unknown adjustment");
+      expect(readReceipts(cfg).get("r-a")!.adjustments).toEqual([{ code: "build", ms: min(15) }]);
+    });
+
+    test("track record: guess factor and whether moving off the baseline helped; per-code score", () => {
+      writeSession();
+      // Actual 9 min engaged for each; guesses 20 min (×2.2 high); finals 30 (off baseline, worse) and 10 (= P50).
+      for (const [id, at, fin, adj] of [["r-a", 1, 30, [{ code: "ci", ms: min(20) }]], ["r-b", 71, 10, []]] as const) {
+        appendEvent(cfg, receipt(id, min(at)));
+        appendEvent(cfg, { t: "final", id, at: T0 + min(at), finalEstimate: min(fin), basis: "p50", adjustments: [...adj] });
+      }
+      let states = readReceipts(cfg);
+      for (const id of ["r-a", "r-b"]) {
+        const [p] = provisional(store, cfg, [states.get(id)!], T0 + min(200), states.values());
+        appendEvent(cfg, { t: "close", id, at: T0 + min(200), status: "done", actual: p!.actual });
+      }
+      states = readReceipts(cfg);
+      const t = trackRecord(states.values(), "claude-opus-5-5");
+      expect(t.n).toBe(2);
+      expect(t.model).toBeNull(); // fewer than 3 for the model: pooled
+      expect(t.adjusted).toBe(1);
+      expect(t.worse).toBe(1);
+      expect(t.guessFactor).toBeGreaterThan(1);
+      const [ci] = scoreAdjustments(states.values());
+      expect(ci).toMatchObject({ code: "ci", n: 1 });
+      expect(ci!.final).toBeGreaterThan(ci!.baseline);
     });
   });
 });

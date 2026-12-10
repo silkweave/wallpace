@@ -2,9 +2,9 @@
 
 ## State (2026-12-10, collection started)
 - P1-P3 committed; on top (2026-12-10): task_time clock, local marketplace, baseline-first + agent-close skill steps, sub-tasks, resume (+ `--from-start`). Plan: `_docs/plans/design-v1.md`.
-- Toolchain: Bun 1.4.5 + TypeScript 7.0.2. `bun run check` + `bun test` (75 tests). No lint/format yet.
+- Toolchain: Bun 1.4.5 + TypeScript 7.0.2. `bun run check` + `bun test` (78 tests). No lint/format yet.
 - Real store `~/.wallpace` exists (3,515 files, ~5,800 chunks, 305 MB). Indexes all of `~/.claude/projects`, which is the WorkerDeck default profile (`~/.claude` → `~/.workerdeck/profiles/claude-personal`).
-- Plugin installed in the default profile: `claude plugin marketplace add ~/projects/ai/wallpace` + `claude plugin install wallpace@wallpace`. Read in place: skill edits are live in new sessions. `wallpace` on PATH via `bun link`. `${CLAUDE_SKILL_DIR}` resolves.
+- Plugin installed in the default profile: `claude plugin marketplace add ~/projects/ai/wallpace` + `claude plugin install wallpace@wallpace`. **Not read in place:** the install is a copy in `~/.claude/plugins/cache/wallpace/wallpace/<version>/`, skills run that copy's `src/cli.ts`. After skill or CLI changes: bump `.claude-plugin/plugin.json` version, `claude plugin marketplace update wallpace && claude plugin update wallpace@wallpace`, then new sessions (or `/reload-plugins`). 0.1.0 (08:45 on 2026-12-10) was stale until 0.2.0. `wallpace` on PATH via `bun link`. `${CLAUDE_SKILL_DIR}` resolves.
 
 ## Trial run (2026-12-10): QR pairing in WorkerDeck
 - Receipt `r-mxguiqqi-b8wp` (lead session, Opus, issued on `wall_engaged`): actual 54 min wall = 35 agent + 3 wait + 16 human (task time 38 min); 4/4 prompts predicted exactly; one chunk, no merge.
@@ -33,6 +33,13 @@
 - `receipts` ends with "Check these" for closed receipts with < 1 min measured or a close within 2 min of a resume; calibrate skill step 0 proposes the fix, estimate skill step 4 lists the self-corrections. `close` on a closed receipt points to reopen/amend.
 - Fixed on the way: a second resume counted the first window twice (a close freezes the combined actual; resume now replaces segments with it instead of appending). The real store had no double resume.
 - `amend --from` may not reach into an earlier (paused) segment; amending older segments isn't supported.
+
+## Bias guard (2026-12-10, built)
+- Why (Toby): LLMs over-estimate and then split the difference with the baseline (QR: guess 3 h, baseline 23 min, final 2 h).
+- `final <id>` takes no number: baseline P50 by default, `--p80` for a named risk, `--adjust <code>:±<min>` with fixed codes (build, ci, deploy, test-suite, external, browser, migration, multi-part: +; small-change, known-fix, mechanical, partly-done: −). Typed finals before this show as "(typed)" in `--history`.
+- `estimate` prints the agent's track record (guess ÷ actual, per model once it has 3 done receipts, else pooled; how often moving off the baseline made it worse). `final` prints the sentence for the user, incl. the unaided guess and its factor. `score` lists each code (final vs plain baseline).
+- First multi-agent trial (Box, parent `r-mxgyvxkr-fomu`, 3 sub-tasks) running. False alarm: sub-task `r-mxgywndz-b80r` flagged for 53 s but the measurement is right (claim 24 s after the hand-off arrived). Tune `suspicious`: instead of "< 1 min", flag substantial activity in the same chunk before the issue/claim/resume time (work started before the receipt).
+- Watch at Gate 2: do adjusted finals beat the plain P50? If the codes never help, drop adjustments and give the P50 only.
 
 ## Box receipt review (2026-12-10)
 - `r-mxgwzzr7-or0h` after correction: 20 min task time (+14 min human), 5 prompts. Guess 3 h (9× high), final 45 min (2.25× high), baseline P50 14 min (1.4× low, inside P80 40 min). Same pattern as the QR trial: baseline closest, the agent adjusted away from it.
