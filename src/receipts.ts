@@ -1,6 +1,6 @@
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildBaseline, loadUnits, lookup, quantile, type Unit } from "./baseline.ts";
+import { buildBaseline, CLOCKS, clockValue, loadUnits, lookup, quantile, type Clock, type Unit } from "./baseline.ts";
 import { measureWindow } from "./clocks/chunks.ts";
 import type { Config } from "./config.ts";
 import { loadSession } from "./ingest.ts";
@@ -31,7 +31,8 @@ export interface Receipt {
   /** Whether the chunk the receipt was issued in is the session's first task chunk. */
   opener: "first" | "later";
   model: string | null;
-  clock: "wall_engaged";
+  /** The clock the guess, baseline and final estimate are in. */
+  clock: Clock;
   /** Locked before the baseline is shown. ms */
   unaidedGuess: number;
   predictedHumanPrompts: number;
@@ -75,6 +76,7 @@ function checkEvent(e: ReceiptEvent): void {
   if (e.scope.length === 0 || e.scope.length > SCOPE_MAX || /[\r\n]/.test(e.scope)) throw new Error(`scope must be one line of 1-${SCOPE_MAX} chars`);
   if (![...KINDS, "unclassified"].includes(e.kind)) throw new Error("unknown kind");
   if (!(SIZES as readonly string[]).includes(e.size)) throw new Error("size must be S, M or L");
+  if (!(CLOCKS as readonly string[]).includes(e.clock)) throw new Error("unknown clock");
   if (!(e.unaidedGuess > 0)) throw new Error("unaided guess must be > 0");
   if (!(Number.isInteger(e.predictedHumanPrompts) && e.predictedHumanPrompts >= 1)) throw new Error("predicted human prompts must be an integer ≥ 1");
 }
@@ -118,8 +120,8 @@ export function issueContext(store: Store, sessionId: string, at: number): { ope
   return { opener, model };
 }
 
-export function currentBaseline(store: Store, ruleVersion: string): { lookup: (q: Pick<Unit, "kind" | "opener" | "model">) => BaselineRef | null; cutoff: number } {
-  const { units } = loadUnits(store);
+export function currentBaseline(store: Store, ruleVersion: string, clock: Clock): { lookup: (q: Pick<Unit, "kind" | "opener" | "model">) => BaselineRef | null; cutoff: number } {
+  const { units } = loadUnits(store, { clock });
   const b = buildBaseline(units, { ruleVersion });
   return { lookup: (q) => lookup(b, q), cutoff: Number.isFinite(b.cutoff) ? b.cutoff : 0 };
 }
@@ -166,21 +168,23 @@ export interface PairedScore { n: number; guess: number; baseline: number; final
 /**
  * Paired scoring over closed `done` receipts: median |log(actual / estimate)| for the unaided guess, the
  * baseline P50 and the final estimate; P80 coverage of the baseline; median |log| of predicted human prompts.
+ * Each receipt is scored on its own clock unless `clock` overrides it (the estimates stay as issued).
  */
-export function scoreReceipts(states: Iterable<ReceiptState>): PairedScore {
-  const done = [...states].filter((s) => s.closed?.status === "done" && s.closed.actual && s.closed.actual.wallEngaged > 0);
+export function scoreReceipts(states: Iterable<ReceiptState>, clock?: Clock): PairedScore {
+  const act = (s: ReceiptState) => clockValue(clock ?? s.receipt.clock, s.closed!.actual!);
+  const done = [...states].filter((s) => s.closed?.status === "done" && s.closed.actual && act(s) > 0);
   const med = (xs: number[]) => quantile(xs.sort((a, b) => a - b), 0.5);
   const err = (est: number | null | undefined, act: number) => (est && est > 0 ? Math.abs(Math.log(act / est)) : NaN);
-  const rows = done.map((s) => ({ s, a: s.closed!.actual! }));
+  const rows = done.map((s) => ({ s, a: s.closed!.actual!, t: act(s) }));
   const finite = (xs: number[]) => xs.filter(Number.isFinite);
   return {
     n: rows.length,
-    guess: med(finite(rows.map(({ s, a }) => err(s.receipt.unaidedGuess, a.wallEngaged)))),
-    baseline: med(finite(rows.map(({ s, a }) => err(s.receipt.baseline?.p50, a.wallEngaged)))),
-    final: med(finite(rows.map(({ s, a }) => err(s.finalEstimate, a.wallEngaged)))),
+    guess: med(finite(rows.map(({ s, t }) => err(s.receipt.unaidedGuess, t)))),
+    baseline: med(finite(rows.map(({ s, t }) => err(s.receipt.baseline?.p50, t)))),
+    final: med(finite(rows.map(({ s, t }) => err(s.finalEstimate, t)))),
     baselineCover80: (() => {
       const xs = rows.filter(({ s }) => s.receipt.baseline);
-      return xs.length ? xs.filter(({ s, a }) => a.wallEngaged <= s.receipt.baseline!.p80).length / xs.length : NaN;
+      return xs.length ? xs.filter(({ s, t }) => t <= s.receipt.baseline!.p80).length / xs.length : NaN;
     })(),
     prompts: med(finite(rows.map(({ s, a }) => err(s.receipt.predictedHumanPrompts, Math.max(1, a.humanPrompts))))),
   };

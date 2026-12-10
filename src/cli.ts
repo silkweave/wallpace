@@ -2,7 +2,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { backtest, ESTIMATORS } from "./backtest.ts";
-import { buildBaseline, loadUnits } from "./baseline.ts";
+import { buildBaseline, clockValue, CLOCKS, DEFAULT_CLOCK, loadUnits, type Clock } from "./baseline.ts";
 import { applyRules, digest, rulesDiff } from "./calibrate.ts";
 import { defaultConfig, loadRules } from "./config.ts";
 import { ingest } from "./ingest.ts";
@@ -20,12 +20,12 @@ const fmt = (ms: number) => {
 
 function usage(): never {
   console.error(`usage: wallpace <command>
-  ingest | chunks [n] | classify | baseline | backtest [--min-wall <sec>]
+  ingest | chunks [n] | classify | baseline | backtest [--min <sec>]   (all: [--clock task_time|wall_engaged])
   estimate --scope "<one line>" --guess <min> --size S|M|L --prompts <n> [--kind <kind>] [--session <id>]
   final <receipt> <min>          record the estimate given to the user
   receipts [--all]               pending receipts with provisional actuals
   close <receipt> done|merge|paused|abandoned
-  score                          paired scoring over closed receipts
+  score [--clock <clock>]        paired scoring over closed receipts (default: each receipt's own clock)
   digest [--all] [--limit <n>]   calibration digest for this project (prompt samples are printed, never stored)
   rules show | diff <file> | apply <file>`);
   process.exit(2);
@@ -33,7 +33,11 @@ function usage(): never {
 
 const argv = process.argv.slice(2);
 const flag = (name: string): string | undefined => { const i = argv.indexOf(name); return i >= 0 ? argv.splice(i, 2)[1] : undefined; };
-const minWallSec = flag("--min-wall");
+const minSec = flag("--min");
+const clockFlag = flag("--clock") as Clock | undefined;
+if (clockFlag !== undefined && !CLOCKS.includes(clockFlag)) { console.error(`wallpace: --clock must be one of ${CLOCKS.join(", ")}`); process.exit(2); }
+const clock: Clock = clockFlag ?? DEFAULT_CLOCK;
+const clockName = (c: Clock) => (c === "task_time" ? "task time" : "engaged");
 const limit = flag("--limit");
 const opt = { scope: flag("--scope"), guess: flag("--guess"), size: flag("--size"), prompts: flag("--prompts"), kind: flag("--kind"), session: flag("--session") };
 const showAll = argv.includes("--all") ? (argv.splice(argv.indexOf("--all"), 1), true) : false;
@@ -46,7 +50,9 @@ function fail(msg: string): never {
 
 function pendingLine(p: Provisional): string {
   const r = p.state.receipt, a = p.actual;
-  const actual = a ? `${fmt(a.wallEngaged)} engaged (${fmt(a.agentWork)} agent, ${fmt(a.externalWait)} wait, ${fmt(a.humanInLoop)} human), ${a.humanPrompts} prompts` : "no activity yet";
+  const actual = a
+    ? `${fmt(clockValue(r.clock, a))} ${clockName(r.clock)} (${fmt(a.agentWork)} agent, ${fmt(a.externalWait)} wait, ${fmt(a.unobserved)} other${r.clock === "task_time" ? `; +${fmt(a.humanInLoop)} human` : `, ${fmt(a.humanInLoop)} human`}), ${a.humanPrompts} prompts`
+    : "no activity yet";
   const est = p.state.finalEstimate ?? r.baseline?.p50 ?? r.unaidedGuess;
   return `${r.id}  ${r.scope}: ${actual}; est ${fmt(est)}${p.settled ? "  [d]one / [m]erge next / [p]aused / [a]bandoned" : "  (running)"}`;
 }
@@ -67,7 +73,7 @@ try {
       const rows = store.db.query<any, [number]>("SELECT * FROM chunks ORDER BY start DESC LIMIT ?").all(n);
       for (const c of rows.reverse()) {
         const when = new Date(c.start).toISOString().slice(0, 16).replace("T", " ");
-        console.log(`${when}  ${fmt(c.wall_engaged).padStart(5)} engaged = agent ${fmt(c.agent_work)}, wait ${fmt(c.external_wait)}, human ${fmt(c.human_in_loop)}, unobs ${fmt(c.unobserved)}  turns ${c.turns}  par ${c.parallelism.toFixed(2)}  conc ${c.concurrent_sessions}  ${c.session_id.slice(0, 8)}#${c.idx}`);
+        console.log(`${when}  ${fmt(c.wall_engaged - c.human_in_loop).padStart(5)} task = agent ${fmt(c.agent_work)}, wait ${fmt(c.external_wait)}, unobs ${fmt(c.unobserved)}; +human ${fmt(c.human_in_loop)}  turns ${c.turns}  par ${c.parallelism.toFixed(2)}  conc ${c.concurrent_sessions}  ${c.session_id.slice(0, 8)}#${c.idx}`);
       }
       break;
     }
@@ -96,11 +102,11 @@ try {
     case "baseline": {
       const rules = loadRules(cfg);
       ingest(store, cfg, undefined, rules);
-      const { units, skipped } = loadUnits(store);
+      const { units, skipped } = loadUnits(store, { clock });
       const b = buildBaseline(units, { ruleVersion: rules.version });
       const path = join(cfg.home, "baseline.json");
       writeFileSync(path, JSON.stringify(b, null, 2) + "\n");
-      console.log(`${units.length} units (skipped ${skipped.unlabelled} without a task prompt, ${skipped.short} under 1m) → ${path}\n`);
+      console.log(`${units.length} units, ${clockName(clock)} (skipped ${skipped.unlabelled} without a task prompt, ${skipped.short} under 1m) → ${path}\n`);
       // The written baseline is keyed by model; the printout drops it for readability.
       const view = buildBaseline(units, { levels: [[], ["kind"], ["kind", "opener"]] });
       const shown = Object.values(view.groups).filter((g) => g.n >= b.minN).sort((a, b) => a.key.localeCompare(b.key));
@@ -110,10 +116,10 @@ try {
     case "backtest": {
       const rules = loadRules(cfg);
       ingest(store, cfg, undefined, rules);
-      const { units, skipped } = loadUnits(store, minWallSec === undefined ? undefined : Number(minWallSec) * 1000);
+      const { units, skipped } = loadUnits(store, { clock, ...(minSec === undefined ? {} : { minMs: Number(minSec) * 1000 }) });
       const r = backtest(units);
       const day = (t: number) => (Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : "now");
-      console.log(`${units.length} units (skipped ${skipped.unlabelled} without a task prompt, ${skipped.short} under the minimum wall)`);
+      console.log(`${units.length} units (skipped ${skipped.unlabelled} without a task prompt, ${skipped.short} under the minimum), clock ${clock}`);
       for (const f of r.folds) console.log(`fold ${f.index}: ${day(f.from)} → ${day(f.to)}  train ${f.train}  test ${f.test}`);
       console.log(`\n${"estimator".padEnd(18)}${"pin50".padStart(8)}${"pin80".padStart(8)}${"med|log|".padStart(10)}${"cov80".padStart(7)}${"bias".padStart(7)}  folds won vs pooled (50/80)`);
       for (const e of ESTIMATORS) {
@@ -155,19 +161,19 @@ try {
       const now = Date.now();
       const kind = (opt.kind as Kind | undefined) ?? classify(scope, rules)?.kind ?? "unclassified";
       const { opener, model } = issueContext(store, sessionId, now);
-      const base = currentBaseline(store, rules.version);
+      const base = currentBaseline(store, rules.version, clock);
       const ref = base.lookup({ kind, opener, model: model ?? "unknown" });
       const receipt: Receipt = {
         t: "receipt", v: 1, id: newId(now), issuedAt: now, sessionId, scope, kind, kindSource: opt.kind ? "explicit" : "rules",
-        size, opener, model, clock: "wall_engaged", unaidedGuess: Math.round(guess * 60_000), predictedHumanPrompts: prompts,
+        size, opener, model, clock, unaidedGuess: Math.round(guess * 60_000), predictedHumanPrompts: prompts,
         baseline: ref && { p50: Math.round(ref.p50), p80: Math.round(ref.p80), n: ref.n, key: ref.key, path: ref.path },
         ruleVersion: rules.version, dataCutoff: base.cutoff,
       };
       appendEvent(cfg, receipt);
       console.log(`Receipt ${receipt.id}: kind ${kind} (${receipt.kindSource}), size ${size}, ${opener === "first" ? "session opener" : "later in session"}, model ${model ?? "unknown"}`);
-      console.log(`Unaided guess locked: ${fmt(receipt.unaidedGuess)} engaged, ${prompts} prompts.`);
+      console.log(`Unaided guess locked: ${fmt(receipt.unaidedGuess)} ${clockName(clock)}, ${prompts} prompts.`);
       if (ref) {
-        console.log(`Baseline ${ref.key}: P50 ${fmt(ref.p50)}, P80 ${fmt(ref.p80)} engaged (n ${ref.n}).`);
+        console.log(`Baseline ${ref.key}: P50 ${fmt(ref.p50)}, P80 ${fmt(ref.p80)} ${clockName(clock)} (n ${ref.n}).`);
         const warnings: string[] = [];
         if (ref.key !== ref.path[0]) warnings.push(`fell back from ${ref.path[0]} (too little history)`);
         if (ref.n < 30) warnings.push(`thin support (n ${ref.n})`);
@@ -195,7 +201,7 @@ try {
       for (const p of provisional(store, cfg, states.filter((s) => !s.closed))) console.log(pendingLine(p));
       for (const s of states.filter((s) => s.closed)) {
         const a = s.closed!.actual;
-        console.log(`${s.receipt.id}  ${s.receipt.scope}: ${s.closed!.status}${a ? `, ${fmt(a.wallEngaged)} engaged vs est ${fmt(s.finalEstimate ?? s.receipt.baseline?.p50 ?? s.receipt.unaidedGuess)}` : ""}`);
+        console.log(`${s.receipt.id}  ${s.receipt.scope}: ${s.closed!.status}${a ? `, ${fmt(clockValue(s.receipt.clock, a))} ${clockName(s.receipt.clock)} vs est ${fmt(s.finalEstimate ?? s.receipt.baseline?.p50 ?? s.receipt.unaidedGuess)}` : ""}`);
       }
       break;
     }
@@ -214,14 +220,14 @@ try {
       if (choice !== "done" && choice !== "paused" && choice !== "abandoned") fail("usage: wallpace close <receipt> done|merge|paused|abandoned");
       const [p] = provisional(store, cfg, [st]);
       appendEvent(cfg, { t: "close", id: st.receipt.id, at: Date.now(), status: choice as CloseStatus, actual: p?.actual ?? null });
-      console.log(`${arg}: ${choice}${p?.actual ? `, ${fmt(p.actual.wallEngaged)} engaged` : ""}.`);
+      console.log(`${arg}: ${choice}${p?.actual ? `, ${fmt(clockValue(st.receipt.clock, p.actual))} ${clockName(st.receipt.clock)}` : ""}.`);
       break;
     }
     case "score": {
-      const s = scoreReceipts(readReceipts(cfg).values());
+      const s = scoreReceipts(readReceipts(cfg).values(), clockFlag);
       if (s.n === 0) { console.log("No closed (done) receipts yet."); break; }
       const f = (x: number) => (Number.isFinite(x) ? `${x.toFixed(2)} (×${Math.exp(x).toFixed(1)})` : "–");
-      console.log(`${s.n} done receipts. Median |log(actual/estimate)|, lower is better:`);
+      console.log(`${s.n} done receipts, scored on ${clockFlag ?? "each receipt's own clock"}. Median |log(actual/estimate)|, lower is better:`);
       console.log(`  unaided guess   ${f(s.guess)}\n  baseline P50    ${f(s.baseline)}\n  final estimate  ${f(s.final)}`);
       console.log(`  baseline P80 coverage ${Number.isFinite(s.baselineCover80) ? `${(s.baselineCover80 * 100).toFixed(0)}%` : "–"}; predicted prompts ${f(s.prompts)}`);
       break;

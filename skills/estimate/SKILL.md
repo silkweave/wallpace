@@ -5,14 +5,14 @@ description: Estimate how long a task will take, grounded in your own past sessi
 
 # Estimate a task with wallpace
 
-Use this before you give the user a time estimate for a piece of work. The estimate is in **engaged wall time**: the time the work keeps a session busy (agent work, waits on tests or CI, and the user's replies), idle breaks excluded. Never answer in engineer-days.
+Use this before you give the user a time estimate for a piece of work. The estimate is in **task time**: how long the work itself takes in the session (agent work plus waits on tests, builds, CI or deploys). Time spent waiting on the user (reading, approving, answering questions, replying between turns) is not part of it, and neither are breaks. The user's involvement is predicted separately as a number of prompts. Never answer in engineer-days.
 
 ## 1. Lock your inputs before you see any history
 
 Decide these four things first and do not revise them after step 2:
 
 - **scope**: one line, at most 120 characters, naming the task ("Add auth middleware to the API"). No secrets, paths or customer names.
-- **guess**: your unaided guess in minutes of engaged time.
+- **guess**: your unaided guess in minutes of task time.
 - **size**: `S` (one or two files, quick change), `M` (multi-file feature or debugging), `L` (cross-cutting or multi-step).
 - **prompts**: how many messages from the user you expect until the task is done (1 if you expect to finish without further input).
 
@@ -34,7 +34,13 @@ bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" close <receipt> done|merge|paused|aba
 
 ## 3. Give the estimate and record it
 
-Combine your guess with the baseline. The baseline describes typical past chunks of this kind; lean on it unless you know this task is unusual, and say why if you depart from it. Tell the user a P50 and a P80 ("about 20 minutes, 45 at worst"), in minutes or hours of session time.
+**Start from the baseline, not from your guess.** The baseline is measured history of how long this kind of work actually took here; your guess is the assumption being tested against it. Both are recorded and scored against the actual time, so departing from the baseline needs a better reason than a feeling that "this task is bigger than usual".
+
+- Default: give the baseline P50 and P80 as your estimate.
+- Move away from it only for a concrete, checkable reason about this task (e.g. "two separate native builds, each about 10 minutes", "needs a deploy and a CI run"), and keep the P50 within the baseline P80 unless that reason clearly adds more time than the whole baseline.
+- Say in one line whether you used the baseline as is or adjusted it, and why.
+
+Tell the user a P50 and a P80 ("about 20 minutes, 45 at worst"), in minutes or hours of session time.
 
 Then record the number you told the user (your P50, in minutes):
 
@@ -42,4 +48,16 @@ Then record the number you told the user (your P50, in minutes):
 bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" final <receipt> <minutes>
 ```
 
-Nothing else is needed: the actual time is measured from the transcript, and the receipt closes when the user answers it at the next estimate.
+The actual time is measured from the transcript; you don't track it.
+
+## 4. Close the receipt when the task is done
+
+As soon as the task is finished, close the receipt yourself:
+
+```bash
+bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" close <receipt> done
+```
+
+Closing right away freezes the exact window, so the measured time is the cleanest it can be. Close once the user has accepted the work (they approved it, confirmed it works, or asked you to commit) if they work that way; if they leave it to you, close when the work is complete and checked. Use `paused` if the task stops unfinished and `abandoned` if it is dropped.
+
+If the work continued in a later chunk (after a break of more than 15 minutes), run `close <receipt> merge` once per later chunk before `done`. Receipts left open are asked about at the next estimate.

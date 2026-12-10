@@ -6,8 +6,8 @@ export interface Unit {
   sessionId: string;
   start: number;
   end: number;
-  /** wall_engaged, ms */
-  wall: number;
+  /** Value of the target clock (see `Clock`), ms. */
+  actual: number;
   kind: Kind;
   size: Size;
   model: string;
@@ -48,8 +48,21 @@ export interface Baseline {
 
 export interface Estimate { p50: number; p80: number; n: number; key: string; path: string[] }
 
-/** Minimum wall_engaged for a chunk to count as a task (drops lone prompts and one-shot replies). */
-export const MIN_WALL_MS = 60_000;
+/**
+ * What an estimate is measured in. `task_time` (default) is engaged wall time minus `human_in_loop`: agent
+ * work, external waits (tests, CI, deploys) and unattributed gaps, without the user's reading, approving and
+ * replying. `wall_engaged` keeps the user's short gaps in. Idle gaps over the cap are excluded from both.
+ */
+export type Clock = "task_time" | "wall_engaged";
+export const CLOCKS: readonly Clock[] = ["task_time", "wall_engaged"];
+export const DEFAULT_CLOCK: Clock = "task_time";
+
+export function clockValue(clock: Clock, m: { wallEngaged: number; humanInLoop: number }): number {
+  return clock === "task_time" ? Math.max(0, m.wallEngaged - m.humanInLoop) : m.wallEngaged;
+}
+
+/** Minimum target-clock time for a chunk to count as a task (drops lone prompts and one-shot replies). */
+export const MIN_UNIT_MS = 60_000;
 
 /** Linear-interpolated quantile of an ascending array. */
 export function quantile(sorted: readonly number[], p: number): number {
@@ -62,8 +75,9 @@ export function quantile(sorted: readonly number[], p: number): number {
 export const keyOf = (dims: readonly Dim[], u: Partial<Pick<Unit, Dim>>): string =>
   dims.length === 0 ? "*" : dims.map((d) => `${d}=${u[d]}`).join("|");
 
-export function loadUnits(store: Store, minWallMs = MIN_WALL_MS): { units: Unit[]; skipped: { unlabelled: number; short: number } } {
-  const rows = store.db.query<any, []>("SELECT session_id, idx, start, end, wall_engaged, kind, size, model, turns, human_prompts, project_hash FROM chunks ORDER BY start").all();
+export function loadUnits(store: Store, opts: { clock?: Clock; minMs?: number } = {}): { units: Unit[]; skipped: { unlabelled: number; short: number } } {
+  const clock = opts.clock ?? DEFAULT_CLOCK, minMs = opts.minMs ?? MIN_UNIT_MS;
+  const rows = store.db.query<any, []>("SELECT session_id, idx, start, end, wall_engaged, human_in_loop, kind, size, model, turns, human_prompts, project_hash FROM chunks ORDER BY start").all();
   const units: Unit[] = [];
   const skipped = { unlabelled: 0, short: 0 };
   const opened = new Set<string>();
@@ -72,9 +86,10 @@ export function loadUnits(store: Store, minWallMs = MIN_WALL_MS): { units: Unit[
     // Opener is decided before the outcome filter: the first task chunk of a session, whatever its length.
     const opener = opened.has(r.session_id) ? "later" : "first";
     opened.add(r.session_id);
-    if (r.wall_engaged < minWallMs) { skipped.short++; continue; }
+    const actual = clockValue(clock, { wallEngaged: r.wall_engaged, humanInLoop: r.human_in_loop });
+    if (actual < minMs) { skipped.short++; continue; }
     const kgroup = r.kind === "chore" || r.kind === "unclassified" ? r.kind : "work";
-    units.push({ sessionId: r.session_id, start: r.start, end: r.end, wall: r.wall_engaged, kind: r.kind, size: r.size, model: r.model ?? "unknown", turns: r.turns, humanPrompts: r.human_prompts, kgroup, project: r.project_hash ?? "none", opener });
+    units.push({ sessionId: r.session_id, start: r.start, end: r.end, actual, kind: r.kind, size: r.size, model: r.model ?? "unknown", turns: r.turns, humanPrompts: r.human_prompts, kgroup, project: r.project_hash ?? "none", opener });
   }
   return { units, skipped };
 }
@@ -92,7 +107,7 @@ export function buildBaseline(units: readonly Unit[], opts: { levels?: readonly 
   }
   const groups: Record<string, Group> = {};
   for (const [key, us] of buckets) {
-    const walls = us.map((u) => u.wall).sort((a, b) => a - b);
+    const walls = us.map((u) => u.actual).sort((a, b) => a - b);
     groups[key] = {
       key, n: us.length,
       sessions: new Set(us.map((u) => u.sessionId)).size,

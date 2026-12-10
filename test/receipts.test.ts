@@ -103,6 +103,20 @@ describe("receipts", () => {
     expect(s.prompts).toBeCloseTo(Math.log(2), 6); // predicted 2, actual 1
   });
 
+  test("task_time excludes the user's gaps; score uses each receipt's clock unless overridden", () => {
+    writeSession();
+    appendEvent(cfg, receipt("r-a", min(1), { clock: "task_time" }));
+    appendEvent(cfg, { t: "final", id: "r-a", at: T0 + min(1), finalEstimate: min(6) });
+    const [p] = provisional(store, cfg, readReceipts(cfg).values(), T0 + min(80));
+    expect(p!.actual?.wallEngaged).toBe(min(9));
+    expect(p!.actual?.humanInLoop).toBe(min(3)); // reply gap 2 → 5 min
+    appendEvent(cfg, { t: "close", id: "r-a", at: T0 + min(80), status: "done", actual: p!.actual });
+    const st = readReceipts(cfg).get("r-a")!;
+    expect(scoreReceipts([st]).final).toBeCloseTo(0, 6); // 6m task time vs 6m final
+    expect(scoreReceipts([st], "wall_engaged").final).toBeCloseTo(Math.log(9 / 6), 6);
+    expect(() => appendEvent(cfg, receipt("r-b", min(2), { clock: "cpu" as never }))).toThrow("unknown clock");
+  });
+
   test("issue context: opener and model from the session", () => {
     writeSession();
     expect(issueContext(store, "s1", T0 + min(3))).toEqual({ opener: "first", model: "claude-opus-5-5" });

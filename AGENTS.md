@@ -2,7 +2,7 @@
 
 Plugin (Claude Code first, portable to other agent harnesses) that helps agents make evidence-based estimates. Agents log estimate vs. actual (wall time, active time, tokens, parallelism, waiting) per task type. Future estimates are grounded in that history instead of a prompt.
 
-**Status:** pilot P3 built (receipts, `/wallpace:estimate`, minimal `/wallpace:calibrate`). Next: install the plugin and collect receipts for ~2 weeks → Gate 2. Gate 1 results: `_docs/research/gate1-backtest.md`. Plan: `_docs/plans/design-v1.md`.
+**Status:** pilot P3 built; plugin installed and first real receipt scored (2026-12-10). Collecting receipts for ~2 weeks → Gate 2. Gate 1 results: `_docs/research/gate1-backtest.md`. Plan: `_docs/plans/design-v1.md`.
 
 ## Layout
 
@@ -20,7 +20,7 @@ Plugin (Claude Code first, portable to other agent harnesses) that helps agents 
   - `receipts.ts` — append-only `receipts.jsonl` (receipt / final / extend / close events), provisional actuals per receipt window, paired scoring.
   - `calibrate.ts` — digest (prompt samples printed in-session, never stored), `rules diff` (relabel into `<home>/candidate/`, compare coverage + backtest), `rules apply`.
   - `ingest.ts` — incremental transcript ingest + rechunk (prompts labelled in memory; a rules change rebuilds the index); `cli.ts` — `wallpace ingest | chunks | classify | baseline | backtest | estimate | final | receipts | close | score | digest | rules`.
-- `.claude-plugin/plugin.json` + `skills/estimate`, `skills/calibrate` — the Claude Code plugin (skills call `bun ${CLAUDE_SKILL_DIR}/../../src/cli.ts`).
+- `.claude-plugin/plugin.json` + `marketplace.json` (local marketplace: `claude plugin marketplace add <repo>`) + `skills/estimate`, `skills/calibrate` — the Claude Code plugin (skills call `bun ${CLAUDE_SKILL_DIR}/../../src/cli.ts`).
 - `rules/default.yaml` — shipped rules; `~/.wallpace/rules.yaml` (or `WALLPACE_RULES`) replaces it.
 - `test/` — trap tests (`clocks.test.ts`), store/leak/label tests (`ingest.test.ts`), `rules.test.ts`, `baseline.test.ts`, 10 hand-verified real traces (`traces.test.ts`, `fixtures/traces/`).
 - `scripts/make-fixture.ts` — sanitize a real session into a committed fixture (no text, ids remapped); `scripts/timeline.ts` — print a fixture as a ms timeline.
@@ -40,6 +40,8 @@ Plugin (Claude Code first, portable to other agent harnesses) that helps agents 
 - Optional Claude Code mod (UI: band / status line / panel) on top of the core.
 - Capture transcript-first; silent hooks (no stdout) arrive with the statusLine mod (M2).
 - 2026-12-09: design-v1 approved: chunks + explicit receipts as units, `wall_engaged` primary clock, `(kind, size, model)` baselines, auto-close receipts with lazy reconciliation, paired scoring (no RCT), issue-time features only. Pilot P1-P3 ≈ 5-6.5 session hours.
+- 2026-12-10: Primary clock is `task_time` = `wall_engaged − human_in_loop`: estimates exclude time waiting on the user (approvals, questions, replies); the user's share is `predicted_human_prompts`. Units are chunks with ≥ 60 s of task time. Receipts carry their clock.
+- 2026-12-10: The estimate skill starts from the baseline P50/P80 (adjust only for a concrete, checkable reason); agents close their own receipts on completion.
 - 2026-12-09: After Gate 1 + WP-Neon review: baseline key `(kind, opener, model)` → `(kind, opener)` → `kind` → pooled on chunks ≥ 60 s; prompt-derived size dropped from the key (agent-judged size stays on receipts); receipts carry `predicted_human_prompts`; P3 builds receipts first.
 
 ## Conventions

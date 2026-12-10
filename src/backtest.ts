@@ -39,12 +39,12 @@ export const ESTIMATORS: Estimator[] = [
   roundsFit("human×fit", (u) => u.humanPrompts),
 ];
 
-/** P50 = rounds × 3 min; P80 scales that by the training set's pooled P80/P50 ratio of wall / (rounds × 3 min). */
+/** P50 = rounds × 3 min; P80 scales that by the training set's pooled P80/P50 ratio of actual / (rounds × 3 min). */
 function roundsFixed(name: string, rounds: (u: Unit) => number): Estimator {
   return {
     name, oracle: true,
     fit(train) {
-      const ratio = train.map((u) => u.wall / (Math.max(1, rounds(u)) * ROUND_MS)).sort((a, b) => a - b);
+      const ratio = train.map((u) => u.actual / (Math.max(1, rounds(u)) * ROUND_MS)).sort((a, b) => a - b);
       const k = quantile(ratio, 0.8) / quantile(ratio, 0.5);
       return (u) => ({ p50: Math.max(1, rounds(u)) * ROUND_MS, p80: Math.max(1, rounds(u)) * ROUND_MS * k });
     },
@@ -56,7 +56,7 @@ function roundsFit(name: string, rounds: (u: Unit) => number): Estimator {
   return {
     name, oracle: true,
     fit(train) {
-      const per = train.map((u) => u.wall / Math.max(1, rounds(u))).sort((a, b) => a - b);
+      const per = train.map((u) => u.actual / Math.max(1, rounds(u))).sort((a, b) => a - b);
       const q50 = quantile(per, 0.5), q80 = quantile(per, 0.8);
       return (u) => ({ p50: Math.max(1, rounds(u)) * q50, p80: Math.max(1, rounds(u)) * q80 });
     },
@@ -130,7 +130,7 @@ export function backtest(units: readonly Unit[], estimators = ESTIMATORS, k = 4)
     const scores: Record<string, Score> = {};
     for (const e of estimators) {
       const predict = e.fit(f.train);
-      const pairs = f.test.map((u) => ({ actual: u.wall, pred: predict(u) }));
+      const pairs = f.test.map((u) => ({ actual: u.actual, pred: predict(u) }));
       (all[e.name] ??= []).push(...pairs);
       scores[e.name] = score(pairs);
     }

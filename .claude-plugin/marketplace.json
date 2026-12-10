@@ -1,0 +1,11 @@
+{
+  "name": "wallpace",
+  "owner": { "name": "wallpace" },
+  "plugins": [
+    {
+      "name": "wallpace",
+      "source": "./",
+      "description": "Evidence-based time estimates for agent work, grounded in your own transcript history."
+    }
+  ]
+}

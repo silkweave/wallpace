@@ -1,17 +1,21 @@
 # Next session
 
-## State (2026-12-09, end of P3)
-- P1 (`8ffc94f`) and P2 (`b8c7e0d`) are committed. **P3 committed.** Plan: `_docs/plans/design-v1.md`.
-- Toolchain: Bun 1.4.5 + TypeScript 7.0.2 (`tsc` is the native compiler). `bun run check` + `bun test` (61 tests). No lint/format yet.
-- Full backfill: 3,498 files, ~5,770 chunks, ~33 s cold, ~0.6 s incremental, index ~304 MB. Only scratch stores so far (`/tmp/wp-p2/cold`, `/tmp/wp-p3/home`); `~/.wallpace` not created yet.
+## State (2026-12-10, collection started)
+- P1-P3 committed; trial-run fixes committed on top (task_time clock, local marketplace, skill steps 3-4). Plan: `_docs/plans/design-v1.md`.
+- Toolchain: Bun 1.4.5 + TypeScript 7.0.2. `bun run check` + `bun test` (63 tests). No lint/format yet.
+- Real store `~/.wallpace` exists (3,515 files, ~5,800 chunks, 305 MB). Indexes all of `~/.claude/projects`, which is the WorkerDeck default profile (`~/.claude` → `~/.workerdeck/profiles/claude-personal`).
+- Plugin installed in the default profile: `claude plugin marketplace add ~/projects/ai/wallpace` + `claude plugin install wallpace@wallpace`. Read in place: skill edits are live in new sessions. `wallpace` on PATH via `bun link`. `${CLAUDE_SKILL_DIR}` resolves.
 
-## First thing next session (Toby's request)
-Guide Toby step by step through trying wallpace **manually on an existing project**: commands he runs himself (install the plugin / `--plugin-dir`, open a session in that project, run `/wallpace:estimate` on a real task, watch `wallpace receipts`, close a receipt, `wallpace score`, a `wallpace digest` there). Use a real store (`~/.wallpace`, created on first run, ~30 s backfill) unless he prefers a scratch `WALLPACE_HOME`. Give one step at a time and check each result with him.
+## Trial run (2026-12-10): QR pairing in WorkerDeck
+- Receipt `r-mxguiqqi-b8wp` (lead session, Opus, issued on `wall_engaged`): actual 54 min wall = 35 agent + 3 wait + 16 human (task time 38 min); 4/4 prompts predicted exactly; one chunk, no merge.
+- Unaided guess 3 h (3.3× high), baseline P50 23 min (2.4× low, inside P80 59 min), final 2 h (2.2× high). The agent moved away from the baseline and did worse.
+- Decisions (Toby): primary clock is `task_time` = `wall_engaged − human_in_loop`; the estimate skill starts from the baseline P50/P80 and adjusts only for a concrete, checkable reason; agents close their own receipts on completion (user approval recommended, depends on the user's way of work).
+- Backtest on task_time: pooled med|log| 0.94 (wall 0.82); best key still kind+opener+model, 0.74 (wall 0.76); bias −0.48 (wall −0.26): history over-predicts recent task time.
 
-## Next: start collection (needs Toby)
-1. Install the plugin, e.g. `claude --plugin-dir ~/projects/ai/wallpace` or through a local marketplace (Toby's choice). Check that `/wallpace:estimate` loads and that `${CLAUDE_SKILL_DIR}` resolves in the skill's bash commands. That variable is untested here; if it fails, point the skills at the `wallpace` bin instead.
-2. Use `/wallpace:estimate` on real tasks for ~2 weeks. Reconcile at the next estimate or via `/wallpace:calibrate`. Then **Gate 2**: `wallpace score` (baseline vs unaided guess vs final, paired).
-3. Optional: one `/wallpace:calibrate` pass on the real store. Keep rule changes only if the backtest score holds.
+## Next
+1. Keep using `/wallpace:estimate` on real tasks (~2 weeks), in new sessions so they get the current skill. Then **Gate 2**: `wallpace score` (each receipt on its own clock) and `wallpace score --clock task_time`.
+2. Watch the bias: if receipts confirm the baseline runs high on task time, do recency weighting.
+3. Optional: one `/wallpace:calibrate` pass and a `wallpace digest` in a real project.
 
 ## What P3 added
 - `src/receipts.ts` + CLI `estimate | final | receipts | close | score`. Receipt fields: scope (one line ≤ 120 chars), kind (explicit or rules on scope), agent size, opener, model, unaided guess (locked: `--guess` is required before any baseline is shown), `predicted_human_prompts`, baseline P50/P80/n/key/path, rule version, data cutoff. Events: `receipt`, `final`, `extend` (merge next), `close` (done/paused/abandoned, with the actual frozen). Events after a close are ignored.
@@ -29,7 +33,7 @@ Guide Toby step by step through trying wallpace **manually on an existing projec
 ## Still open
 - Receipt `scope` is the one stored text field (agent-written). Design §8 says no text in `~/.wallpace`; §5 lists scope. Flag to Toby if that matters.
 - Repo overrides (`<repo>/.wallpace/rules.yaml`) not done.
-- Recency weighting (backtest shows drift toward shorter chunks) stays deferred until receipts show a bias.
+- Recency weighting deferred until receipts show a bias (task_time backtest bias −0.48 suggests it will).
 - Reserve the name: GitHub org `wallpace`, npm org/package, domains. Needs Toby.
 - Toby to spot-check hand-verified traces: `bun scripts/timeline.ts test/fixtures/traces/<name>` vs `expected.json`.
 - The linter misses overlapping alternatives under a quantifier (`(a|a)+`); revisit if LLM-edited rules cause slow matching.

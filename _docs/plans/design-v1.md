@@ -25,7 +25,9 @@ Chunks and receipts are never pooled silently; receipts gradually outweigh chunk
 
 ## 3. Clocks
 
-Primary clock **`wall_engaged`** = first → last event of the unit, excluding idle gaps > 15 min. This is what "session hours" means. Always reported with a breakdown:
+Primary clock **`task_time`** = `wall_engaged − human_in_loop` (agent work + external waits + unobserved). **Changed 2026-12-10 (Toby):** an estimate measures the time to complete the task, not the time spent waiting on the user for approvals, questions or replies; the user's share is predicted as `predicted_human_prompts` instead. Receipts record their clock; receipts issued before the change carry `wall_engaged` and are scored on it (`wallpace score --clock` overrides).
+
+`wall_engaged` = first → last event of the unit, excluding idle gaps > 15 min (the original primary clock, still recorded). Always reported with a breakdown:
 
 - `agent_work`: union of active main + sub-agent intervals minus external waits (overlap-safe; never sum parallel calls).
 - `external_wait`: union of test / build / CI / deploy / sleep step intervals (configurable categories).
