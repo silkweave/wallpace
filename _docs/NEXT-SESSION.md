@@ -1,10 +1,23 @@
 # Next session
 
-## State (2026-12-10, after the review fixes)
+## State (2026-12-10, end of session: plugin 0.4.1)
 - P1-P3 committed, plus resume, corrections, computed finals, and the review fixes (`_docs/reviews/2026-12-10-response.md`). Plan: `_docs/plans/design-v1.md`.
-- Toolchain: Bun 1.4.5 + TypeScript 7.0.2. `bun run check` + `bun test` (98 tests). No lint/format yet.
+- Toolchain: Bun 1.4.5 + TypeScript 7.0.2. `bun run check` + `bun test` (99 tests). No lint/format yet.
 - Real store `~/.wallpace` (index rebuilt with `origins.yaml` peer patterns on 2026-12-10). Indexes all of `~/.claude/projects` (the WorkerDeck default profile).
 - **Plugin is a copy, not read in place:** `~/.claude/plugins/cache/wallpace/wallpace/<version>/`; skills run that copy's `src/cli.ts`. After skill or CLI changes: bump `.claude-plugin/plugin.json`, `claude plugin marketplace update wallpace && claude plugin update wallpace@wallpace`, then new sessions or `/reload-plugins`. `wallpace` on PATH (`bun link`) runs the repo itself: develop risky changes in a worktree while agents are collecting.
+
+## First thing next session: monitor Box's 4-task run
+Box (silkweave/stack, lead session was `49da7ed8`, the team was reset, so ids may differ) started the first run on the master-receipt model at ~11:50 on 2026-12-10:
+- Master `r-mxh0vvbx-aj7s` "Step 1: 4-task batch" (est 18m), sub-tasks `r-mxh0w32b-ivns` (BOX-UX, est 12m), `r-mxh0w35g-ajl9` (BOX-Mythos, 12m), `r-mxh0w3b6-1emm` (BOX-Review, read-only audit, 15m). The 4th task is presumably Box's own part in the master.
+Steps:
+1. `wallpace receipts --all` and `wallpace receipts --history r-mxh0vvbx-aj7s`: was it `--plan` + `start` (history says "planned", then "started")? Did the claims start at the hand-offs? Were sub-tasks closed before the master? Any `--force`, `replan`, `delete`, `amend`?
+2. `bun scripts/window-audit.ts r-mxh0vvbx-aj7s`: task time inside each window vs before/after it in the same stretch (note: "before" starts at the chunk start, so for a second part in one session it includes the first part).
+3. Check the flow from Box's side with `peers_peek` (read-only) if anything looks off; Box documents the flow in the Stack's AGENTS.md "Time tracking with wallpace" (9dc31fe7).
+4. Compare: master elapsed vs its forecast and the planned critical path; each sub-task vs its computed estimate (baseline-based now) and its locked guess; parallelism; the lead/coordination share.
+5. Write `_docs/research/team-trial-2.md` (same shape as team-trial-1) and send Box a short summary for Toby.
+Also check:
+- **Peer gaps now count as task time** (side effect of the `origins.yaml` peer patterns): a gap ending in a peer prompt is no longer "human", so it becomes unobserved task time. Worker chunks waiting on their lead between tasks now inflate baselines (e.g. BOX-UX's stretch after D1 closed: 9.2m task, before 1.0m task + 3.0m human). Likely fix: a separate `peerWait` for gaps ending in a peer prompt that no delegated span covers, excluded from task time like human time. Decide before Gate 2.
+- Track record so far: moving off the baseline made the estimate worse in 5 of 5; the calibrated guess has 1 receipt.
 
 ## Trial run (2026-12-10): QR pairing in WorkerDeck
 - Receipt `r-mxguiqqi-b8wp` (lead session, Opus, issued on `wall_engaged`): actual 54 min wall = 35 agent + 3 wait + 16 human (task time 38 min); 4/4 prompts predicted exactly; one chunk, no merge.
@@ -25,8 +38,9 @@
 - `resume --from-start` backdates the new window to the start of the session's current chunk (for work done before resuming). Used once to correct Box's receipt: it had resumed after finishing; the late resume + close were removed from `receipts.jsonl` (backup `receipts.jsonl.bak-2026-12-10`) and re-recorded: 20m task + 14m human, 5 prompts.
 - Not handled: a resumed sub-task's combined span (pause included) feeds its parent's delegated spans; rare, revisit if it shows up.
 
-## Scores so far (2 done receipts, 2026-12-10; Box counted after its correction)
-- task_time: unaided guess ×6.5 off, final ×2.7, **baseline P50 ×1.5**; baseline P80 covered both; prompts ×1.1.
+## Scores so far (end of 2026-12-10: 9 done tasks, 3 sub-tasks)
+- Tasks, issued clocks: unaided guess ×8.0 off (8.0× high), final ×3.1, **baseline P50 ×2.4** (1.5× high); P50 closer than the guess 9/9, than the final 5/9; P80 covered 9/9 at median width ×3.7; prompts exact 3/9 (older receipts didn't count the opening prompt).
+- Sub-tasks: declared guesses ×10.4 high, claim-time P50 ×4.3 high.
 
 ## Record corrections (2026-12-10, built)
 - `reopen <id>` (undo any close), `amend <id> --from/--to <HH:MM|ISO|ms>` (current window; on a closed receipt the actual is re-measured from the transcript and stored on the amend event, the frozen end stays unless `--to`), `exclude <id> --reason scope-changed|mismeasured|test|duplicate` / `include <id>`, `receipts --history <id>`.

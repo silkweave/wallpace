@@ -2,7 +2,7 @@
 
 Plugin (Claude Code first, portable to other agent harnesses) that helps agents make evidence-based estimates. Agents log estimate vs. actual (wall time, active time, tokens, parallelism, waiting) per task type. Future estimates are grounded in that history instead of a prompt.
 
-**Status:** pilot P3 built; plugin installed and first real receipt scored (2026-12-10). Collecting receipts for ~2 weeks → Gate 2. Gate 1 results: `_docs/research/gate1-backtest.md`. Plan: `_docs/plans/design-v1.md`.
+**Status:** pilot P3 built plus corrections, computed finals, review fixes, planned receipts and team accounting (plugin 0.4.1, 2026-12-10). Collecting receipts (solo and team runs) for ~2 weeks → Gate 2. Gate 1 results: `_docs/research/gate1-backtest.md`. Plan: `_docs/plans/design-v1.md`.
 
 ## Layout
 
@@ -23,7 +23,7 @@ Plugin (Claude Code first, portable to other agent harnesses) that helps agents 
 - `.claude-plugin/plugin.json` + `marketplace.json` (local marketplace: `claude plugin marketplace add <repo>`) + `skills/estimate`, `skills/subtask` (worker side of a hand-off), `skills/calibrate` — the Claude Code plugin (skills call `bun ${CLAUDE_SKILL_DIR}/../../src/cli.ts`).
 - `rules/default.yaml` — shipped rules; `~/.wallpace/rules.yaml` (or `WALLPACE_RULES`) replaces it. `~/.wallpace/origins.yaml` (`peer_prompts`) is local only: patterns for agent messages a host delivers as plain prompts.
 - `test/` — trap tests (`clocks.test.ts`), store/leak/label tests (`ingest.test.ts`), `rules.test.ts`, `baseline.test.ts`, `receipts.test.ts`, `subtasks.test.ts`, 10 hand-verified real traces (`traces.test.ts`, `fixtures/traces/`).
-- `scripts/make-fixture.ts` — sanitize a real session into a committed fixture (no text, ids remapped); `scripts/timeline.ts` — print a fixture as a ms timeline.
+- `scripts/make-fixture.ts` — sanitize a real session into a committed fixture (no text, ids remapped); `scripts/timeline.ts` — print a fixture as a ms timeline. `scripts/window-audit.ts <receipt>` — a receipt family's windows vs the work before/after them in the same stretch.
 
 ## Goals
 
