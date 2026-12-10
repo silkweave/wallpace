@@ -1,10 +1,18 @@
 # Next session
 
-## State (2026-12-10, end of session: plugin 0.4.2)
+## State (2026-12-10, plugin 0.4.3)
 - P1-P3 committed, plus resume, corrections, computed finals, and the review fixes (`_docs/reviews/2026-12-10-response.md`). Plan: `_docs/plans/design-v1.md`.
 - Toolchain: Bun 1.4.5 + TypeScript 7.0.2. `bun run check` + `bun test` (100 tests). No lint/format yet.
 - Real store `~/.wallpace` (index rebuilt with `origins.yaml` peer patterns on 2026-12-10). Indexes all of `~/.claude/projects` (the WorkerDeck default profile).
 - **Plugin is a copy, not read in place:** `~/.claude/plugins/cache/wallpace/wallpace/<version>/`; skills run that copy's `src/cli.ts`. After skill or CLI changes: bump `.claude-plugin/plugin.json`, `claude plugin marketplace update wallpace && claude plugin update wallpace@wallpace`, then new sessions or `/reload-plugins`. `wallpace` on PATH (`bun link`) runs the repo itself: develop risky changes in a worktree while agents are collecting.
+
+## Approvals applied (2026-12-10, Toby approved all "needs Toby" items)
+- **0.4.3:** `estimate` is planned by default; `--start` = the user already asked for the work (window from the prompt that started it); `--plan` still accepted, `--plan --start` refused. Skill step 2 updated. Box told (AGENTS.md updated on their side, uses `--start` for solo tasks).
+- Box told about 0.4.2 own parts (claim/close in the lead session, one at a time; `--after` for serial verify slots); Box's AGENTS.md updated.
+- WorkerDeck `origin`: only `{kind:'human'}` is possible (master 231917c5, ships in WorkerDeck 5.0, verified live in the transcript). The CLI drops host-sent `peer`/`coordinator` origins unless the frame claims to come from the desktop app, and WorkerDeck won't spoof that. So **keep `origins.yaml`** (the peer-wrapper pattern). After 5.0: verify a real transcript has `origin.kind: human` on typed prompts. Then consider: in a session where any prompt has an explicit human origin, an absent origin is not human (peer/wake/unknown), with no text parsing needed. Codex/Gemini: still no origin field.
+- Receipt `scope` text field accepted (AGENTS.md decision).
+- Name: GitHub org `wallpace` is already Toby's; npm `wallpace@0.0.0` placeholder published (account tstrebitzer). npm scope `@wallpace` needs the web UI (free org). Domains wallpace.com/.dev/.io/.ai all unregistered: Toby to buy.
+- Trace spot-check: still Toby's eyes (`bun scripts/timeline.ts test/fixtures/traces/<name>` vs `expected.json`).
 
 ## Box's 4-task run: done, reviewed (`_docs/research/team-trial-2.md`)
 - Clean flow, no corrections, 94% of team time inside windows. Master 12.5m vs P50 18m / critical path 15m / guess 60m; sub-tasks 1.1-1.4× high on estimates, 3.3-4.8× on guesses. Parallelism 2.5 (BOX-Review on Codex unmeasured). Summary sent to Box.
@@ -55,7 +63,7 @@ Also check:
 
 ## Planned receipts + delete (2026-12-10, built, 0.4.0)
 - From Box's 4-task prep: `estimate` opened windows while Toby was still deciding; Box hand-removed 7 records (backup `/tmp/wallpace-receipts-backup-20261210.jsonl`; log verified intact).
-- `estimate --plan` (no window), `start <id>` (window from the go prompt; `--from-now`), claims refused while the parent is planned, `close` of a planned receipt only `abandoned`; `delete <id>` (appended record; drops sub-tasks too). Default `estimate` still starts the clock (Toby may flip it).
+- `estimate --plan` (no window), `start <id>` (window from the go prompt; `--from-now`), claims refused while the parent is planned, `close` of a planned receipt only `abandoned`; `delete <id>` (appended record; drops sub-tasks too). Default flipped to planned in 0.4.3.
 - Lead/liaison model (agreed with Toby): one master receipt for the lead, scored on batch elapsed; tasks are sub-tasks (nesting allowed: workers split their part); the lead's own time is reported as coordination, not split per task. Effort = each level's own time once (hand-off latency is elapsed, not effort), so a strict hand-off shows parallelism < 1. Per-task ready times (lead closes each task after its check) only if Toby plans per task.
 
 ## Review fixes (2026-12-10, built)
@@ -85,6 +93,7 @@ Also check:
 - Toby is preparing a multi-agent task with Box: first real sub-task test.
 
 ## Next
+0. **Build `peerWait`** (agreed with Toby 2026-12-10, next up): gaps ending in a peer prompt that no delegated span covers become their own clock, excluded from task time like human time; rebuild baselines. Then: critical path with serial verify slots (`--after`), `suspicious` tuned to work-before-issue, team-trial-1 leftovers (`parallel` code, lead's final = critical path, baseline-grounded subtask estimates, parallelism in `score`).
 1. Keep using `/wallpace:estimate` on real tasks (~2 weeks), in new sessions so they get the current skill. Then **Gate 2**: `wallpace score` (each receipt on its own clock) and `wallpace score --clock task_time`.
 2. Watch the bias: if receipts confirm the baseline runs high on task time, do recency weighting.
 3. Optional: one `/wallpace:calibrate` pass and a `wallpace digest` in a real project.
@@ -103,10 +112,8 @@ Also check:
 3. Receipts first, calibrate minimal, no more regex tuning.
 
 ## Still open
-- Receipt `scope` is the one stored text field (agent-written). Design §8 says no text in `~/.wallpace`; §5 lists scope. Flag to Toby if that matters.
 - Repo overrides (`<repo>/.wallpace/rules.yaml`) not done.
 - Recency weighting deferred until receipts show a bias (task_time backtest bias −0.48 suggests it will).
-- Reserve the name: GitHub org `wallpace`, npm org/package, domains. Needs Toby.
 - Toby to spot-check hand-verified traces: `bun scripts/timeline.ts test/fixtures/traces/<name>` vs `expected.json`.
 - The linter misses overlapping alternatives under a quantifier (`(a|a)+`); revisit if LLM-edited rules cause slow matching.
 - M2 (silent hooks + statusLine mod) after collection starts.

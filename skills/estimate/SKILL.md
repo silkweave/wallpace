@@ -21,10 +21,10 @@ Optionally pick the **kind** yourself (`feature`, `bugfix`, `refactor`, `test`, 
 ## 2. Get the baseline
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" estimate --scope "<scope>" --guess <minutes> --size <S|M|L> --prompts <n> [--kind <kind>]
+bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" estimate --scope "<scope>" --guess <minutes> --size <S|M|L> --prompts <n> [--kind <kind>] [--start]
 ```
 
-Run it right when the task starts, before exploring: measurement starts at the user's message that started the task (work since then counts), but only within the current stretch of work. The first run reads all transcripts (about 30 s); later runs take about a second. The output names a receipt id, the baseline's P50/P80 from similar past work, your track record, and the measured waits in this project (tests, builds, deploys) when there are some.
+**`--start` or not:** if the user has already asked you to do the work, add `--start` and run it right when the task starts, before exploring: measurement starts at the user's message that started the task (work since then counts), but only within the current stretch of work. Without `--start` the receipt is **planned**: no clock runs until the go (see below). Use that when the user asked for an estimate or a plan first. The first run reads all transcripts (about 30 s); later runs take about a second. The output names a receipt id, the baseline's P50/P80 from similar past work, your track record, and the measured waits in this project (tests, builds, deploys) when there are some.
 
 If the output starts with **pending receipts**, ask the user about each one in a single question (done / merge next / paused / abandoned), then record each answer:
 
@@ -32,7 +32,7 @@ If the output starts with **pending receipts**, ask the user about each one in a
 bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" close <receipt> done|merge|paused|abandoned
 ```
 
-**Preparing tasks before the user says go** (estimates and hand-offs first, work only after approval): add `--plan` to `estimate`. A planned receipt records your guess, the baseline and the forecast (step 3), and you can declare its sub-tasks (step 5), but no clock runs. When the user gives the go, before any work:
+**Preparing tasks before the user says go** (estimates and hand-offs first, work only after approval): leave out `--start`. A planned receipt records your guess, the baseline and the forecast (step 3), and you can declare its sub-tasks (step 5), but no clock runs. When the user gives the go, before any work:
 
 ```bash
 bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" start <receipt>
@@ -85,7 +85,7 @@ If the work continued in a later chunk (after a break of more than 15 minutes th
 
 ## 5. Hand parts of the task to other agents (optional)
 
-A session holds one running receipt at a time: two receipts running at once in the same session share its time and can't be measured apart. To run several tasks as a team at once, open **one** receipt for the batch and declare each task as a sub-task (`--after` where one waits for another); prepared ahead of a go, that is one `estimate --plan` and one `start`.
+A session holds one running receipt at a time: two receipts running at once in the same session share its time and can't be measured apart. To run several tasks as a team at once, open **one** receipt for the batch and declare each task as a sub-task (`--after` where one waits for another); prepared ahead of a go, that is one planned `estimate` and one `start`.
 
 For a team task, your receipt's forecast is the **elapsed time until the whole task is done** (your own parts plus waiting on the longest chain of hand-offs), not the sum of everyone's work. Issue it from the baseline as usual.
 

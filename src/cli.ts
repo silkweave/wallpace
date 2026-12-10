@@ -22,8 +22,9 @@ const fmt = (ms: number) => {
 function usage(): never {
   console.error(`usage: wallpace <command>
   ingest | chunks [n] | classify | baseline | backtest [--min <sec>]   (all: [--clock task_time|wall_engaged])
-  estimate --scope "<one line>" --guess <min> --size S|M|L --prompts <n> [--kind <kind>] [--session <id>] [--plan]
-                                 (--plan: prepare ahead of a go; no clock until start)
+  estimate --scope "<one line>" --guess <min> --size S|M|L --prompts <n> [--kind <kind>] [--session <id>] [--start]
+                                 planned by default: no clock until \`start\` at the go; --start: the user already
+                                 asked for the work, measure from the prompt that started it (--plan: the default)
   start <receipt> [--from-now] [--session <id>]
                                  open a planned receipt's window (from the prompt that gave the go)
   delete <receipt>               remove a receipt created by mistake, with its sub-tasks (the log keeps a record)
@@ -69,7 +70,8 @@ const p80 = argv.includes("--p80") ? (argv.splice(argv.indexOf("--p80"), 1), tru
 const listCodes = argv.includes("--codes") ? (argv.splice(argv.indexOf("--codes"), 1), true) : false;
 const boolFlag = (name: string) => (argv.includes(name) ? (argv.splice(argv.indexOf(name), 1), true) : false);
 const replan = boolFlag("--replan");
-const plan = boolFlag("--plan");
+const planFlag = boolFlag("--plan");
+const startNow = boolFlag("--start");
 const force = boolFlag("--force");
 const fromNow = boolFlag("--from-now");
 const afterOpt = flag("--after");
@@ -303,7 +305,8 @@ try {
       const { opener, model } = issueContext(store, sessionId, now, states.values());
       const base = currentBaseline(store, rules.version, clock);
       const ref = base.lookup({ kind, opener, model: model ?? "unknown" });
-      const windowFrom = plan ? undefined : fromNow ? now : taskStart(store, cfg, sessionId, now, windowFloor(states.values(), sessionId, now));
+      if (planFlag && startNow) fail("--plan and --start exclude each other (planned is the default)");
+      const windowFrom = !startNow ? undefined : fromNow ? now : taskStart(store, cfg, sessionId, now, windowFloor(states.values(), sessionId, now));
       const unaidedGuess = Math.round(guess * 60_000);
       const calibratedGuess = calibrate(unaidedGuess, trackRecord(states.values(), model, clock));
       const receipt: Receipt = {

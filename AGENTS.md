@@ -2,7 +2,7 @@
 
 Plugin (Claude Code first, portable to other agent harnesses) that helps agents make evidence-based estimates. Agents log estimate vs. actual (wall time, active time, tokens, parallelism, waiting) per task type. Future estimates are grounded in that history instead of a prompt.
 
-**Status:** pilot P3 built plus corrections, computed finals, review fixes, planned receipts and team accounting, self-claimed parts (plugin 0.4.2, 2026-12-10). Collecting receipts (solo and team runs) for ~2 weeks → Gate 2. Gate 1 results: `_docs/research/gate1-backtest.md`. Plan: `_docs/plans/design-v1.md`.
+**Status:** pilot P3 built plus corrections, computed finals, review fixes, planned receipts and team accounting, self-claimed parts, planned-by-default estimates (plugin 0.4.3, 2026-12-10). Collecting receipts (solo and team runs) for ~2 weeks → Gate 2. Gate 1 results: `_docs/research/gate1-backtest.md`. Plan: `_docs/plans/design-v1.md`.
 
 ## Layout
 
@@ -45,6 +45,7 @@ Plugin (Claude Code first, portable to other agent harnesses) that helps agents 
 - 2026-12-10: Record corrections are append-only events: windows and status are correctable (`reopen`, `amend --from/--to`, re-measured from the transcript), scoring membership via `exclude --reason <code>` (fixed codes); estimates and measured clocks are never edited.
 - 2026-12-10: Planned receipts: `estimate --plan` prepares without a clock, `start` opens the window at the go prompt; `delete` removes a mistaken receipt and its sub-tasks (appended record, never a file rewrite: other sessions append concurrently). One running receipt per session; several team tasks at once = one batch parent with sub-tasks.
 - 2026-12-10 (after WP-Review + WP-Neon; Neon wins conflicts): windows start at the prompt that started the task; the first `final` is frozen (`--replan` is recorded, not scored); adjustment codes cut to multi-minute waits (`build`, `ci`, `deploy`, `external`); per-session windows and sub-task-window-only delegated credit; parent close refused while sub-tasks are open; paired scoring with bias; calibrated guess recorded as a third estimator. Peer messages: structured `origin` first, local `origins.yaml` patterns as a stopgap, nothing host-specific in code. Response: `_docs/reviews/2026-12-10-response.md`.
+- 2026-12-10 (Toby): `estimate` is planned by default; `--start` measures from the prompt that started the task when the user already asked for the work (`--plan` still accepted). The receipt `scope` line (≤ 120 chars, agent-written) is accepted as the one stored text field.
 - 2026-12-10 (after team trial 2): a lead may claim its own sub-task in its own session: a window nested in the parent's that ends at its close, no delegated-wait credit, counted once in the roll-up (own parts vs coordination). One own part at a time.
 - 2026-12-10: The final estimate is computed, never typed: baseline P50 (default), P80 (named risk), plus fixed adjustment codes with signed minutes (`ADJUSTMENTS` in `receipts.ts`). Estimate output shows the agent's track record (guess factor, whether moving off the baseline helped); `final` prints the sentence for the user, gut and guess factor included. `score` reports each code.
 - 2026-12-10: The estimate skill starts from the baseline P50/P80 (adjust only for a concrete, checkable reason); agents close their own receipts on completion.
