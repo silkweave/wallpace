@@ -8,9 +8,10 @@
 
 ## Launch (2026-12-10)
 - Repo public; npm `wallpace@0.4.6` live (published as tstrebitzer via keybridge; `npx wallpace doctor` verified from the registry). Trusted publishing not set up (offered).
-- Brand: dial app icon (direction A) in `docs/logo/` (v1 rejected kept in `docs/logo/v1/`); README banner `docs/banner.svg` with the lockup. Build scripts in /tmp (not kept).
-- Promo video v2 by WP-Mythos (peer session, Mythos model): `docs/video/` (uncommitted at handoff, ~20 MB + v1). Rebuild notes were in /tmp/wp-video2/HANDOFF.md.
-- Reddit post (r/ClaudeAI, "I'm finally getting accurate estimates with Claude"): https://www.reddit.com/r/ClaudeAI/comments/1yhdmjg/im_finally_getting_accurate_estimates_with_claude/ (in mod review at handoff). Kit on Toby's Desktop (Wallpace-Reddit).
+- Brand: dial app icon (direction A) in `docs/logo/` (rejected v1 + the directions contact sheet in `_docs/marketing/`); README banner `docs/banner.svg` with the lockup. Build scripts in /tmp (not kept).
+- Promo video v2 by WP-Mythos (peer session, Mythos model): `_docs/marketing/video/` (v1 in `video/v1/`). Rebuild notes were in /tmp/wp-video2/HANDOFF.md.
+- Reddit post (r/ClaudeAI, "I'm finally getting accurate estimates with Claude"): https://www.reddit.com/r/ClaudeAI/comments/1yhdmjg/im_finally_getting_accurate_estimates_with_claude/ (in mod review at handoff). Kit on Toby's Desktop (Wallpace-Reddit), copy in `_docs/marketing/reddit/`.
+- Marketing assets live in `_docs/marketing/` (git-ignored, local only); only the README banner and `docs/logo/` are tracked.
 - Prior art: github.com/MedAdemBHA/mythical-agent-month (skill + PERT calculator, defaults from one 106-task run, multi-harness, manual calibration, no scoring loop). Ideas worth borrowing: risk class as a feature (high-risk 2.7×), usage-limit forecast, with-vs-without demo, `claude plugin eval` cases, installing skills into other harnesses.
 
 ## Repo + npm package (2026-12-10, 0.4.6)
