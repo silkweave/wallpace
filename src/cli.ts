@@ -8,7 +8,7 @@ import { defaultConfig, loadRules } from "./config.ts";
 import { ingest } from "./ingest.ts";
 import { classify, KINDS, SIZES, type Kind, type Size } from "./rules/engine.ts";
 import {
-  appendEvent, currentBaseline, issueContext, newId, provisional, readReceipts, rollUp, scoreReceipts, SCOPE_MAX,
+  appendEvent, combineActuals, currentBaseline, issueContext, newId, provisional, readReceipts, rollUp, scoreReceipts, SCOPE_MAX,
   type Actual, type CloseStatus, type Provisional, type Receipt, type ReceiptState,
 } from "./receipts.ts";
 import { Store } from "./store/db.ts";
@@ -28,6 +28,7 @@ function usage(): never {
   claim <subtask> [--session <id>]  bind a handed-over sub-task to this session (start its window)
   receipts [--all]               pending receipts with provisional actuals
   close <receipt> done|merge|paused|abandoned
+  resume <receipt> [--session <id>]  continue a paused receipt in this session
   score [--clock <clock>]        paired scoring over closed receipts (default: each receipt's own clock)
   digest [--all] [--limit <n>]   calibration digest for this project (prompt samples are printed, never stored)
   rules show | diff <file> | apply <file>`);
@@ -73,7 +74,7 @@ function printReceipts(shown: ReceiptState[], all: ReceiptState[]): void {
     const pad = "  ".repeat(depth) + (depth ? "└ " : "");
     const a = s.closed?.actual;
     console.log(pad + (s.closed
-      ? `${s.receipt.id}  ${s.receipt.scope}: ${s.closed.status}${a ? `, ${actualText(s.receipt, a)} vs est ${fmt(estimateOf(s))}` : ""}`
+      ? `${s.receipt.id}  ${s.receipt.scope}: ${s.closed.status}${a ? `, ${actualText(s.receipt, a)} vs est ${fmt(estimateOf(s))}` : ""}${s.closed.status === "paused" ? `  (continue: wallpace resume ${s.receipt.id})` : ""}`
       : pendingLine(open.get(s.receipt.id)!)));
     const kids = all.filter((c) => c.receipt.parent === s.receipt.id);
     for (const c of kids) if (ids.has(c.receipt.id)) print(c, depth + 1);
@@ -226,11 +227,26 @@ try {
     case "receipts": {
       ingest(store, cfg);
       const all = [...readReceipts(cfg).values()];
-      // An open family is shown whole, so a closed sub-task still appears under its open parent.
-      const openRoots = new Set(all.filter((s) => !s.closed).map((s) => s.receipt.parent ?? s.receipt.id));
-      const states = all.filter((s) => showAll || !s.closed || openRoots.has(s.receipt.parent ?? s.receipt.id) || openRoots.has(s.receipt.id));
+      // An open family is shown whole, so a closed sub-task still appears under its open parent. Receipts paused
+      // in the last two weeks stay listed: they can be resumed.
+      const resumable = (s: ReceiptState) => s.closed?.status === "paused" && Date.now() - s.closed.at < 14 * 86_400_000;
+      const openRoots = new Set(all.filter((s) => !s.closed || resumable(s)).map((s) => s.receipt.parent ?? s.receipt.id));
+      const states = all.filter((s) => showAll || !s.closed || resumable(s) || openRoots.has(s.receipt.parent ?? s.receipt.id) || openRoots.has(s.receipt.id));
       if (states.length === 0) { console.log(showAll ? "No receipts." : "No pending receipts."); break; }
       printReceipts(states, all);
+      break;
+    }
+    case "resume": {
+      const sessionId = opt.session ?? process.env.CLAUDE_CODE_SESSION_ID;
+      if (!sessionId) fail("no session: pass --session or run inside Claude Code");
+      const states = readReceipts(cfg);
+      const st = arg ? states.get(arg) : undefined;
+      if (!st) fail(`unknown receipt ${arg ?? ""}`);
+      if (st.closed?.status !== "paused") fail(`${arg} is ${st.closed ? st.closed.status : "still open"}; only paused receipts can be resumed`);
+      const prior = combineActuals([...st.segments, st.closed.actual]);
+      appendEvent(cfg, { t: "resume", id: st.receipt.id, at: Date.now(), sessionId });
+      console.log(`Resumed ${st.receipt.id}: ${st.receipt.scope}. So far ${prior ? `${fmt(clockValue(st.receipt.clock, prior))} ${clockName(st.receipt.clock)}` : "nothing measured"} against est ${fmt(estimateOf(st))}; this session's window starts now.`);
+      console.log(`When the task is finished: wallpace close ${st.receipt.id} done (or paused again).`);
       break;
     }
     case "subtask": {

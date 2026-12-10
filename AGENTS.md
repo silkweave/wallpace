@@ -17,9 +17,9 @@ Plugin (Claude Code first, portable to other agent harnesses) that helps agents 
   - `store/` — `schema.ts` (**persisted-field allowlist**, every insert is checked), `db.ts` (SQLite index, rebuilt on `SCHEMA_VERSION` bump).
   - `rules/` — `engine.ts` (pure: rules YAML → kind + S/M/L + matched rule ids), `lint.ts` (pattern linter).
   - `baseline.ts` — units, quantile groups, hierarchical lookup; `backtest.ts` — chronological session-grouped folds, estimators, log pinball.
-  - `receipts.ts` — append-only `receipts.jsonl` (receipt / subtask / claim / final / extend / close events), delegated-wait windows, team roll-up, provisional actuals per receipt window, paired scoring.
+  - `receipts.ts` — append-only `receipts.jsonl` (receipt / subtask / claim / final / extend / close / resume events), delegated-wait windows, team roll-up, provisional actuals per receipt window, paired scoring.
   - `calibrate.ts` — digest (prompt samples printed in-session, never stored), `rules diff` (relabel into `<home>/candidate/`, compare coverage + backtest), `rules apply`.
-  - `ingest.ts` — incremental transcript ingest + rechunk (prompts labelled in memory; a rules change rebuilds the index); `cli.ts` — `wallpace ingest | chunks | classify | baseline | backtest | estimate | final | subtask | claim | receipts | close | score | digest | rules`.
+  - `ingest.ts` — incremental transcript ingest + rechunk (prompts labelled in memory; a rules change rebuilds the index); `cli.ts` — `wallpace ingest | chunks | classify | baseline | backtest | estimate | final | subtask | claim | receipts | close | resume | score | digest | rules`.
 - `.claude-plugin/plugin.json` + `marketplace.json` (local marketplace: `claude plugin marketplace add <repo>`) + `skills/estimate`, `skills/subtask` (worker side of a hand-off), `skills/calibrate` — the Claude Code plugin (skills call `bun ${CLAUDE_SKILL_DIR}/../../src/cli.ts`).
 - `rules/default.yaml` — shipped rules; `~/.wallpace/rules.yaml` (or `WALLPACE_RULES`) replaces it.
 - `test/` — trap tests (`clocks.test.ts`), store/leak/label tests (`ingest.test.ts`), `rules.test.ts`, `baseline.test.ts`, `receipts.test.ts`, `subtasks.test.ts`, 10 hand-verified real traces (`traces.test.ts`, `fixtures/traces/`).

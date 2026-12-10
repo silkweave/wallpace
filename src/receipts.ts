@@ -74,7 +74,9 @@ export type ReceiptEvent =
   | Claim
   | { t: "final"; id: string; at: number; finalEstimate: number }
   | { t: "extend"; id: string; at: number }
-  | { t: "close"; id: string; at: number; status: CloseStatus; actual: Actual | null };
+  | { t: "close"; id: string; at: number; status: CloseStatus; actual: Actual | null }
+  /** Reopen a paused receipt with a new window in `sessionId` (any session, e.g. the next one). */
+  | { t: "resume"; id: string; at: number; sessionId: string };
 
 export interface ReceiptState {
   /** For an unclaimed sub-task, `sessionId` is "" and `issuedAt` is the declaration time. */
@@ -85,6 +87,8 @@ export interface ReceiptState {
   /** Number of following chunks merged into this receipt's window. */
   extends: number;
   closed: { status: CloseStatus; actual: Actual | null; at: number } | null;
+  /** Windows of earlier sessions, frozen when the receipt was paused before a `resume`. */
+  segments: Actual[];
 }
 
 export const receiptsPath = (cfg: Pick<Config, "home">) => join(cfg.home, "receipts.jsonl");
@@ -95,7 +99,7 @@ export function newId(now = Date.now()): string {
 
 function checkEvent(e: ReceiptEvent): void {
   if (!ID_RE.test(e.id)) throw new Error("receipt id not id-like");
-  if (e.t === "claim" && !ID_RE.test(e.sessionId)) throw new Error("session id not id-like");
+  if ((e.t === "claim" || e.t === "resume") && !ID_RE.test(e.sessionId)) throw new Error("session id not id-like");
   if (e.t === "subtask" && !ID_RE.test(e.parent)) throw new Error("parent id not id-like");
   if (e.t !== "receipt" && e.t !== "subtask") return;
   if (e.t === "receipt" && !ID_RE.test(e.sessionId)) throw new Error("session id not id-like");
@@ -120,15 +124,25 @@ export function readReceipts(cfg: Pick<Config, "home">): Map<string, ReceiptStat
     if (!line) continue;
     let e: ReceiptEvent;
     try { e = JSON.parse(line); } catch { continue; }
-    if (e.t === "receipt") { out.set(e.id, { receipt: e, claimed: true, finalEstimate: null, extends: 0, closed: null }); continue; }
+    if (e.t === "receipt") { out.set(e.id, { receipt: e, claimed: true, finalEstimate: null, extends: 0, closed: null, segments: [] }); continue; }
     if (e.t === "subtask") {
       const { t: _t, at, ...rest } = e;
       const receipt: Receipt = { ...rest, t: "receipt", issuedAt: at, sessionId: "", opener: "first", model: null, baseline: null, ruleVersion: "", dataCutoff: 0 };
-      out.set(e.id, { receipt, claimed: false, finalEstimate: null, extends: 0, closed: null });
+      out.set(e.id, { receipt, claimed: false, finalEstimate: null, extends: 0, closed: null, segments: [] });
       continue;
     }
     const st = out.get(e.id);
-    if (!st || st.closed) continue; // events after close are ignored: closed receipts are final
+    if (!st) continue;
+    if (st.closed) {
+      // Closed receipts are final, except that a paused one can be resumed: its window so far is kept.
+      if (e.t === "resume" && st.closed.status === "paused") {
+        if (st.closed.actual) st.segments.push(st.closed.actual);
+        st.receipt = { ...st.receipt, sessionId: e.sessionId, issuedAt: e.at };
+        st.closed = null;
+        st.extends = 0;
+      }
+      continue;
+    }
     if (e.t === "claim") {
       if (st.claimed) continue; // first claim wins
       const { t: _t, id: _id, at, ...ctx } = e;
@@ -170,6 +184,20 @@ export interface Provisional {
   settled: boolean;
 }
 
+/** Sum of a receipt's windows: earlier (paused) segments plus the current one. */
+export function combineActuals(parts: (Actual | null)[]): Actual | null {
+  const xs = parts.filter((a): a is Actual => a !== null);
+  if (xs.length <= 1) return xs[0] ?? null;
+  const sum = (k: "wallEngaged" | "agentWork" | "externalWait" | "humanInLoop" | "unobserved" | "humanPrompts" | "turns") => xs.reduce((n, a) => n + a[k], 0);
+  const del = xs.reduce((n, a) => n + (a.delegatedWait ?? 0), 0);
+  return {
+    start: Math.min(...xs.map((a) => a.start)), end: Math.max(...xs.map((a) => a.end)),
+    wallEngaged: sum("wallEngaged"), agentWork: sum("agentWork"), externalWait: sum("externalWait"), humanInLoop: sum("humanInLoop"), unobserved: sum("unobserved"),
+    ...(del > 0 ? { delegatedWait: del } : {}),
+    humanPrompts: sum("humanPrompts"), turns: sum("turns"),
+  };
+}
+
 /** Merge spans whose gaps are ≤ `cap`. */
 function bridgeSpans(spans: [number, number][], cap: number): [number, number][] {
   const out: [number, number][] = [];
@@ -209,7 +237,7 @@ export function provisional(store: Store, cfg: Config, states: Iterable<ReceiptS
     });
     const delegated = bridgeSpans(spans, cfg.idleCapMs);
     const childOpen = all.some((c) => c.receipt.parent === r.id && !c.closed);
-    if (chunks.length === 0) return { state, actual: null, settled: Number.isFinite(next) && !childOpen };
+    if (chunks.length === 0) return { state, actual: combineActuals(state.segments), settled: Number.isFinite(next) && !childOpen };
     // Last chunk in the window: manual merges, then any chunk reached across a gap covered by delegated work.
     const covered = (from: number, to: number) => delegated.some(([s, e]) => s <= from + cfg.idleCapMs && e >= to - cfg.idleCapMs);
     let li = Math.min(state.extends, chunks.length - 1);
@@ -226,7 +254,7 @@ export function provisional(store: Store, cfg: Config, states: Iterable<ReceiptS
       humanPrompts: m.humanPrompts, turns: m.turns,
     };
     const chunkOver = chunks.length > li + 1 || now - end > cfg.idleCapMs;
-    return { state, actual, settled: !childOpen && (Number.isFinite(next) || chunkOver) };
+    return { state, actual: combineActuals([...state.segments, actual]), settled: !childOpen && (Number.isFinite(next) || chunkOver) };
   });
 }
 

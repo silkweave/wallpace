@@ -66,6 +66,8 @@ Scoring: **paired, on 100% of receipts.** `unaided_guess`, `baseline`, `final_es
 
 **Sub-tasks (2026-12-10, Toby):** harness-neutral delegation. The session holding a receipt declares a sub-task (`wallpace subtask <receipt> --scope --guess`: scope plus the declarer's estimate) and passes its id in the hand-off as plain text. The worker, in any other session, runs `wallpace claim <id>` (binds its session; the window starts at the claim; baseline looked up for the worker's kind/opener/model) and closes it as usual. While a parent has claimed sub-tasks, gaps covered by their measured windows don't end the parent's window and count as `delegated_wait` (part of `task_time`); the parent can't settle while a sub-task is open. Roll-up: parent elapsed, effort = parent's own time + sub-tasks' time, parallelism = effort / elapsed. Sub-tasks are scored separately against the declarer's guess. In-session sub-agents get no claim (same session id; already measured in the parent). Workers on harnesses without a transcript adapter stay unmeasured.
 
+**Resume (2026-12-10):** a `paused` receipt can be reopened from any session (`wallpace resume <id>`); each session adds a window and the actual is their sum. `done` and `abandoned` stay final.
+
 Dropped: stated-estimate extraction from assistant prose (unauditable, noisy; replaced by locked `unaided_guess`).
 
 ## 6. Baseline and evaluation

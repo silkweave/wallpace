@@ -21,6 +21,6 @@ Another agent split a task and handed part of it to you, with a sub-task id. Tra
    bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" close <subtask-id> done
    ```
 
-   Use `paused` if you stop unfinished and `abandoned` if the part is dropped. If you took a break of more than 15 minutes in the middle, run `close <subtask-id> merge` once per break before `done`.
+   Use `abandoned` if the part is dropped. If you stop unfinished and continue later, close it `paused` and run `resume <subtask-id>` in the session that picks it up. If you took a break of more than 15 minutes in the middle, run `close <subtask-id> merge` once per break before `done`.
 
 If `claim` says this session already holds the parent receipt, the work is measured there: skip both steps.

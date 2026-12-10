@@ -2,7 +2,7 @@
 
 ## State (2026-12-10, collection started)
 - P1-P3 committed; trial-run fixes committed on top (task_time clock, local marketplace, skill steps 3-4). Plan: `_docs/plans/design-v1.md`.
-- Toolchain: Bun 1.4.5 + TypeScript 7.0.2. `bun run check` + `bun test` (68 tests). No lint/format yet.
+- Toolchain: Bun 1.4.5 + TypeScript 7.0.2. `bun run check` + `bun test` (69 tests). No lint/format yet.
 - Real store `~/.wallpace` exists (3,515 files, ~5,800 chunks, 305 MB). Indexes all of `~/.claude/projects`, which is the WorkerDeck default profile (`~/.claude` → `~/.workerdeck/profiles/claude-personal`).
 - Plugin installed in the default profile: `claude plugin marketplace add ~/projects/ai/wallpace` + `claude plugin install wallpace@wallpace`. Read in place: skill edits are live in new sessions. `wallpace` on PATH via `bun link`. `${CLAUDE_SKILL_DIR}` resolves.
 
@@ -19,9 +19,10 @@
 - Shell tools are now matched by pattern (`isShellTool`), no harness names in code; fixture renamed to `mcp__host__shell_*`.
 - First real test: Box (silkweave/stack) receipt `r-mxgwzzr7-or0h` was issued before sub-tasks existed; next team task there should use them (new session or `/reload-plugins` for the skill text).
 
-## Gap found: paused receipts can't resume (todo)
-- Box (silkweave/stack) closed `r-mxgwzzr7-or0h` as `paused` (15m task + 8m human, 2 of 3 pages) and continued in a new session; closes are final and score counts only `done`, so the continuation is unmeasured unless a new estimate is issued.
-- Proposed: `wallpace resume <id>` from any session reopens a paused receipt and adds a window in that session (multi-window receipts, reusing the claim mechanism). About 30-45 min. Until then, the skill should say: continuing a paused task in a new session = new `/wallpace:estimate` for the remainder.
+## Resume (2026-12-10, built)
+- Found in the Box trial: `r-mxgwzzr7-or0h` was closed `paused` and continued in a new session, unmeasured.
+- `wallpace resume <id>` (any session) reopens a paused receipt with a new window there; earlier windows are kept as `segments` and summed into the actual. Only `paused` can be resumed; `done`/`abandoned` stay final. `receipts` lists receipts paused in the last 14 days with the resume command. Skill step 4: continuing a paused task = `resume`, not a new estimate.
+- Not handled: a resumed sub-task's combined span (pause included) feeds its parent's delegated spans; rare, revisit if it shows up.
 
 ## Next
 1. Keep using `/wallpace:estimate` on real tasks (~2 weeks), in new sessions so they get the current skill. Then **Gate 2**: `wallpace score` (each receipt on its own clock) and `wallpace score --clock task_time`.

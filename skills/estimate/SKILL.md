@@ -58,7 +58,9 @@ As soon as the task is finished, close the receipt yourself:
 bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" close <receipt> done
 ```
 
-Closing right away freezes the exact window, so the measured time is the cleanest it can be. Close once the user has accepted the work (they approved it, confirmed it works, or asked you to commit) if they work that way; if they leave it to you, close when the work is complete and checked. Use `paused` if the task stops unfinished and `abandoned` if it is dropped.
+Closing right away freezes the exact window, so the measured time is the cleanest it can be. Close once the user has accepted the work (they approved it, confirmed it works, or asked you to commit) if they work that way; if they leave it to you, close when the work is complete and checked. Use `abandoned` if the task is dropped. If it stops unfinished and will continue later (another day, another session), close it `paused` and note the receipt id wherever the next session will find it (handoff notes, task list).
+
+**Continuing a paused task:** don't estimate it again. Run `bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" resume <receipt>` in the session that continues the work; the time from both sessions adds up in one receipt. `receipts` lists recently paused receipts with their ids. A paused task that turned into something different gets a new estimate instead.
 
 If the work continued in a later chunk (after a break of more than 15 minutes that no open sub-task covered), run `close <receipt> merge` once per later chunk before `done`. Receipts left open are asked about at the next estimate.
 

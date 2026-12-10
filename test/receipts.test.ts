@@ -117,6 +117,29 @@ describe("receipts", () => {
     expect(() => appendEvent(cfg, receipt("r-b", min(2), { clock: "cpu" as never }))).toThrow("unknown clock");
   });
 
+  test("a paused receipt resumes in another session; its windows add up", () => {
+    writeSession(false);
+    writeFileSync(join(cfg.transcripts, "-work-project", "s2.jsonl"), new Trace("s2").prompt(min(100), "continue").say(min(110)).jsonl());
+    appendEvent(cfg, receipt("r-a", min(1)));
+    let [p] = provisional(store, cfg, readReceipts(cfg).values(), T0 + min(30));
+    appendEvent(cfg, { t: "close", id: "r-a", at: T0 + min(30), status: "paused", actual: p!.actual });
+    appendEvent(cfg, { t: "resume", id: "r-a", at: T0 + min(100) + sec(5), sessionId: "s2" });
+    appendEvent(cfg, { t: "resume", id: "r-a", at: T0 + min(101), sessionId: "s3" }); // not paused any more: ignored
+    let st = readReceipts(cfg).get("r-a")!;
+    expect(st.closed).toBeNull();
+    expect(st.segments.length).toBe(1);
+    expect(st.receipt.sessionId).toBe("s2");
+    ingest(store, cfg);
+    [p] = provisional(store, cfg, [st], T0 + min(200));
+    expect(p!.actual?.wallEngaged).toBe(min(9) + min(10) - sec(5)); // 1 → 10 min in s1, 100:05 → 110 min in s2
+    expect(p!.actual?.humanPrompts).toBe(1); // the reply at 5 min; the "continue" prompt in s2 precedes the resume
+    appendEvent(cfg, { t: "close", id: "r-a", at: T0 + min(200), status: "done", actual: p!.actual });
+    appendEvent(cfg, { t: "resume", id: "r-a", at: T0 + min(201), sessionId: "s3" }); // done is final
+    st = readReceipts(cfg).get("r-a")!;
+    expect(st.closed?.status).toBe("done");
+    expect(scoreReceipts([st]).n).toBe(1);
+  });
+
   test("issue context: opener and model from the session", () => {
     writeSession();
     expect(issueContext(store, "s1", T0 + min(3))).toEqual({ opener: "first", model: "claude-opus-5-5" });
