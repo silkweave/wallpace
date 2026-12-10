@@ -28,7 +28,9 @@ function usage(): never {
   claim <subtask> [--session <id>]  bind a handed-over sub-task to this session (start its window)
   receipts [--all]               pending receipts with provisional actuals
   close <receipt> done|merge|paused|abandoned
-  resume <receipt> [--session <id>]  continue a paused receipt in this session
+  resume <receipt> [--from-start] [--session <id>]
+                                 continue a paused receipt in this session (--from-start: from the start of
+                                 this session's current chunk, for work done before resuming)
   score [--clock <clock>]        paired scoring over closed receipts (default: each receipt's own clock)
   digest [--all] [--limit <n>]   calibration digest for this project (prompt samples are printed, never stored)
   rules show | diff <file> | apply <file>`);
@@ -44,6 +46,7 @@ const clock: Clock = clockFlag ?? DEFAULT_CLOCK;
 const clockName = (c: Clock) => (c === "task_time" ? "task time" : "engaged");
 const limit = flag("--limit");
 const opt = { scope: flag("--scope"), guess: flag("--guess"), size: flag("--size"), prompts: flag("--prompts"), kind: flag("--kind"), session: flag("--session") };
+const fromStart = argv.includes("--from-start") ? (argv.splice(argv.indexOf("--from-start"), 1), true) : false;
 const showAll = argv.includes("--all") ? (argv.splice(argv.indexOf("--all"), 1), true) : false;
 const [cmd, arg, arg2] = argv;
 
@@ -244,8 +247,17 @@ try {
       if (!st) fail(`unknown receipt ${arg ?? ""}`);
       if (st.closed?.status !== "paused") fail(`${arg} is ${st.closed ? st.closed.status : "still open"}; only paused receipts can be resumed`);
       const prior = combineActuals([...st.segments, st.closed.actual]);
-      appendEvent(cfg, { t: "resume", id: st.receipt.id, at: Date.now(), sessionId });
-      console.log(`Resumed ${st.receipt.id}: ${st.receipt.scope}. So far ${prior ? `${fmt(clockValue(st.receipt.clock, prior))} ${clockName(st.receipt.clock)}` : "nothing measured"} against est ${fmt(estimateOf(st))}; this session's window starts now.`);
+      let at = Date.now();
+      if (fromStart) {
+        ingest(store, cfg);
+        const cur = store.db.query<{ start: number }, [string, number]>(
+          "SELECT start FROM chunks WHERE session_id = ? AND start <= ? ORDER BY start DESC LIMIT 1").get(sessionId, at);
+        if (!cur) fail("--from-start: no activity in this session yet");
+        // Never reach back before the paused window ended (same-session resumes).
+        at = Math.max(cur.start, (st.closed.actual?.end ?? 0) + 1);
+      }
+      appendEvent(cfg, { t: "resume", id: st.receipt.id, at, sessionId });
+      console.log(`Resumed ${st.receipt.id}: ${st.receipt.scope}. So far ${prior ? `${fmt(clockValue(st.receipt.clock, prior))} ${clockName(st.receipt.clock)}` : "nothing measured"} against est ${fmt(estimateOf(st))}; this session's window starts ${fromStart ? `at ${new Date(at).toLocaleTimeString()}` : "now"}.`);
       console.log(`When the task is finished: wallpace close ${st.receipt.id} done (or paused again).`);
       break;
     }

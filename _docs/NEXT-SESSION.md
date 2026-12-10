@@ -22,6 +22,7 @@
 ## Resume (2026-12-10, built)
 - Found in the Box trial: `r-mxgwzzr7-or0h` was closed `paused` and continued in a new session, unmeasured.
 - `wallpace resume <id>` (any session) reopens a paused receipt with a new window there; earlier windows are kept as `segments` and summed into the actual. Only `paused` can be resumed; `done`/`abandoned` stay final. `receipts` lists receipts paused in the last 14 days with the resume command. Skill step 4: continuing a paused task = `resume`, not a new estimate.
+- `resume --from-start` backdates the new window to the start of the session's current chunk (for work done before resuming). Used once to correct Box's receipt: it had resumed after finishing; the late resume + close were removed from `receipts.jsonl` (backup `receipts.jsonl.bak-2026-12-10`) and re-recorded: 20m task + 14m human, 5 prompts.
 - Not handled: a resumed sub-task's combined span (pause included) feeds its parent's delegated spans; rare, revisit if it shows up.
 
 ## Next
