@@ -234,6 +234,16 @@ describe("team accounting", () => {
 });
 
 describe("suspicious", () => {
+  test("talk before the task's prompt is not flagged", () => {
+    write(new Trace("s1").prompt(0, "what do you think?").say(min(6)).prompt(min(7), "ok, build it").say(min(9)));
+    ingest(store, cfg);
+    appendEvent(cfg, receipt("r-a", min(8)));
+    const states = readReceipts(cfg);
+    const [p] = provisional(store, cfg, states.values(), T0 + min(40));
+    appendEvent(cfg, { t: "close", id: "r-a", at: T0 + min(40), status: "done", actual: p!.actual });
+    expect(suspicious(store, cfg, readReceipts(cfg).values())).toEqual([]);
+  });
+
   test("flags work in the same stretch before the window started", () => {
     write(new Trace("s1").prompt(0, "fix the parser").say(min(4)).say(min(8)).say(min(10)));
     ingest(store, cfg);

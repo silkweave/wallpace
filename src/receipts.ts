@@ -471,6 +471,7 @@ export function readHistory(cfg: Pick<Config, "home">, id: string): ReceiptEvent
 export interface Suspect { id: string; problem: string; fix: string }
 
 const SUSPECT_PRE_WORK_MS = 2 * 60_000;
+// "Before the window" runs from the prompt that started the task (see taskStart) to the window start.
 
 /**
  * Closed receipts whose measurement looks wrong, each with the correction to propose: substantial work in the
@@ -493,7 +494,8 @@ export function suspicious(store: Store, cfg: Config, states: Iterable<ReceiptSt
       let boundary = priorStart(list, sessionId, start - 1, s);
       for (const o of list) if (o !== s && o.closed?.actual) for (const w of windowsOf(o.closed.actual))
         if ((w.sessionId === sessionId || w.sessionId === "") && w.end < start && w.end > boundary) boundary = w.end;
-      const from = Math.max(chunk.start, boundary + 1);
+      // From the prompt that started the task: earlier talk in the stretch isn't this task's work.
+      const from = Math.max(chunk.start, taskStart(store, cfg, sessionId, start, boundary));
       const m = from < start ? measureWindow(loadSession(store, sessionId), cfg, from, start - 1) : null;
       const pre = m ? m.wallEngaged - m.humanInLoop : 0;
       if (pre >= SUSPECT_PRE_WORK_MS) out.push({ id, problem: `${Math.round(pre / 60_000)} min of work in the same stretch before the window started`, fix: `wallpace amend ${id} --from <when the task started>` });
