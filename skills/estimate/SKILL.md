@@ -44,7 +44,7 @@ The window starts at the user's go message. A planned task that is dropped: `clo
 
 **The forecast is the baseline, not a compromise with your guess.** Agents' unaided guesses run several times too high; the output shows your own track record. Your guess is already recorded as such, so don't fold it into the forecast: a number between your guess and the baseline is the most common way estimates go wrong.
 
-The forecast is computed, not typed, and it is issued **once**. Pick one:
+The forecast is computed, not typed, and it is issued **once**. For a team task (parts handed to other agents), skip to step 5 and issue it with `--path` once the parts are declared. Otherwise pick one:
 
 ```bash
 bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" final <receipt>                    # baseline P50 as is (the default)
@@ -87,12 +87,18 @@ If the work continued in a later chunk (after a break of more than 15 minutes th
 
 A session holds one running receipt at a time: two receipts running at once in the same session share its time and can't be measured apart. To run several tasks as a team at once, open **one** receipt for the batch and declare each task as a sub-task (`--after` where one waits for another); prepared ahead of a go, that is one planned `estimate` and one `start`.
 
-For a team task, your receipt's forecast is the **elapsed time until the whole task is done** (your own parts plus waiting on the longest chain of hand-offs), not the sum of everyone's work. Issue it from the baseline as usual.
-
-When you give part of the task to an agent in **another session** (a teammate agent, another CLI, another machine), declare it as a sub-task first. Its estimate is computed the same way: the baseline for that kind of part, `--p80` or `--adjust` only as above; your `--guess` is recorded separately. If the part can only start after another part finishes, add `--after <subtask>`:
+For a team task, your receipt's forecast is the **elapsed time until the whole task is done** (your own parts plus waiting on the longest chain of hand-offs), not the sum of everyone's work. So hold the forecast (step 3) until the parts are declared, your own part included, then issue it from the planned critical path:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" subtask <receipt> --scope "<one line>" --guess <minutes> [--after <subtask>]
+bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" final <receipt> --path [--adjust <code>:+<min>]
+```
+
+It schedules the sub-tasks' estimates (`--after` chains, `--serial` stretches one at a time); the planning bound is the same path over their P80s. `--adjust` only for a multi-minute wait outside the sub-tasks (e.g. a deploy after all parts).
+
+When you give part of the task to an agent in **another session** (a teammate agent, another CLI, another machine), declare it as a sub-task first. Its estimate is computed the same way: the baseline for that kind of part, `--p80` or `--adjust` only as above; your `--guess` is recorded separately. If the part can only start after another part finishes, add `--after <subtask>`. If the end of the part needs something only one agent can use at a time (a shared verify or test run on one tree, a deploy lock), add `--serial <minutes>` for that last stretch: the planned critical path then queues those stretches one after another instead of counting them in parallel. Give your own part's final check `--serial` too when it uses the same resource:
+
+```bash
+bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" subtask <receipt> --scope "<one line>" --guess <minutes> [--after <subtask>] [--serial <minutes>]
 ```
 
 Put the line it prints into your hand-off message, so the other agent claims the sub-task when it starts and closes it when it finishes. Its window starts at your hand-off message. While sub-tasks are open, your receipt keeps running through your waits for them; you don't need to `merge`. Close your own receipt after the sub-tasks are closed (`close` refuses while one is open).

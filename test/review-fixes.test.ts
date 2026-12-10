@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { defaultConfig, loadRules, originsPath } from "../src/config.ts";
 import { ingest } from "../src/ingest.ts";
 import {
-  appendEvent, calibrate, combineActuals, criticalPath, issueContext, provisional, readReceipts, remeasure, rollUp, scoreReceipts, suspicious,
+  appendEvent, calibrate, combineActuals, composePathFinal, criticalPath, issueContext, provisional, readReceipts, remeasure, rollUp, scoreReceipts, suspicious,
   taskStart, trackRecord, windowFloor, deeperEffort, type Actual, type Receipt, type SubtaskDecl,
 } from "../src/receipts.ts";
 import { parseRules } from "../src/rules/engine.ts";
@@ -175,6 +175,31 @@ describe("team accounting", () => {
     expect(criticalPath("r-lead", readReceipts(cfg).values())).toBe(min(14));
     const a: Actual = { start: 0, end: min(10), wallEngaged: min(10), agentWork: min(10), externalWait: 0, humanInLoop: 0, unobserved: 0, humanPrompts: 0, turns: 0 };
     expect(rollUp(a, [a, null], "task_time")).toMatchObject({ unmeasured: 1, total: min(20) });
+  });
+
+  test("serial slots queue for the shared resource in the order parts become ready", () => {
+    appendEvent(cfg, receipt("r-lead", min(1)));
+    appendEvent(cfg, sub("r-a", { finalEstimate: min(12), serial: min(2) })); // ready for the slot at 10
+    appendEvent(cfg, sub("r-b", { finalEstimate: min(12), serial: min(2) })); // ready at 10, slot 12-14
+    appendEvent(cfg, sub("r-c", { finalEstimate: min(5), serial: min(1) })); // ready at 4, slot 4-5
+    expect(criticalPath("r-lead", readReceipts(cfg).values())).toBe(min(14));
+    // A part after r-c, with its own slot: ready at 5 + 6 = 11, queues behind r-a and r-b (until 14), done at 16.
+    appendEvent(cfg, sub("r-d", { finalEstimate: min(8), serial: min(2), after: "r-c" }));
+    expect(criticalPath("r-lead", readReceipts(cfg).values())).toBe(min(16));
+  });
+
+  test("a team final from the critical path: bound over the sub-tasks' P80s, not counted as moving off the baseline", () => {
+    appendEvent(cfg, receipt("r-lead", min(1)));
+    expect(composePathFinal("r-lead", readReceipts(cfg).values(), [])).toBeNull();
+    const bl = (p50: number, p80: number) => ({ p50, p80, n: 10, key: "k", path: ["k"] });
+    appendEvent(cfg, sub("r-a", { finalEstimate: min(10), baseline: bl(min(10), min(25)) }));
+    appendEvent(cfg, sub("r-b", { finalEstimate: min(6), baseline: bl(min(6), min(12)), after: "r-a" }));
+    const c = composePathFinal("r-lead", readReceipts(cfg).values(), [{ code: "ci", ms: min(4) }])!;
+    expect(c).toEqual({ basis: "path", final: min(20), bound: min(41) });
+  });
+
+  test("a serial slot longer than the estimate is refused", () => {
+    expect(() => appendEvent(cfg, sub("r-x", { finalEstimate: min(5), serial: min(6) }))).toThrow();
   });
 
   test("a paused sub-task's pause is not delegated credit: only its windows count", () => {

@@ -1,10 +1,16 @@
 # Next session
 
-## State (2026-12-10, plugin 0.4.4)
+## State (2026-12-10, plugin 0.4.5)
 - P1-P3 committed, plus resume, corrections, computed finals, and the review fixes (`_docs/reviews/2026-12-10-response.md`). Plan: `_docs/plans/design-v1.md`.
-- Toolchain: Bun 1.4.5 + TypeScript 7.0.2. `bun run check` + `bun test` (101 tests). No lint/format yet.
+- Toolchain: Bun 1.4.5 + TypeScript 7.0.2. `bun run check` + `bun test` (104 tests). No lint/format yet.
 - Real store `~/.wallpace` (index rebuilt with `origins.yaml` peer patterns on 2026-12-10). Indexes all of `~/.claude/projects` (the WorkerDeck default profile).
 - **Plugin is a copy, not read in place:** `~/.claude/plugins/cache/wallpace/wallpace/<version>/`; skills run that copy's `src/cli.ts`. After skill or CLI changes: bump `.claude-plugin/plugin.json`, `claude plugin marketplace update wallpace && claude plugin update wallpace@wallpace`, then new sessions or `/reload-plugins`. `wallpace` on PATH (`bun link`) runs the repo itself: develop risky changes in a worktree while agents are collecting.
+
+## Serial slots + path finals (2026-12-10, built, 0.4.5)
+- `subtask --serial <min>`: the last minutes of a part's estimate need a shared one-at-a-time resource (Box's `box verify` on the shared tree). `criticalPath` now schedules: parts start at their `after`'s finish, serial slots queue FIFO by ready time.
+- `final <team receipt> --path [--adjust]`: forecast = planned critical path; bound = the path over the parts' P80s; basis `path`, excluded from "moved off the baseline". Skill: team leads declare parts (own part included) before the forecast. Evidence so far: trial 2 path 15m vs 12.5m actual (1.2×), solo P50 18m (1.4×).
+- `suspicious` was already tuned (work-before-window ≥ 2 min replaced "< 1 min" in the review fixes).
+- Tell Box: `/reload-plugins`, then `--serial` for verify slots and `final --path` on the master.
 
 ## peerWait (2026-12-10, built, 0.4.4)
 - Gaps ending in a peer prompt (structured `origin` peer/coordinator or an `origins.yaml` match) that no sub-task window covers are `peerWait`: excluded from task time like human time; `wall_engaged` keeps them. Delegated > human > peer when spans overlap. Chunks column `peer_wait`, SCHEMA_VERSION 5; `Actual.peerWait` (absent on older closed receipts: they keep their frozen actuals); all task-time maths goes through `clockValue`.
@@ -99,7 +105,7 @@ Also check:
 - Toby is preparing a multi-agent task with Box: first real sub-task test.
 
 ## Next
-0. (Done 0.4.4: `peerWait`.) Next: critical path with serial verify slots (`--after`), `suspicious` tuned to work-before-issue, team-trial-1 leftovers (`parallel` code, lead's final = critical path, baseline-grounded subtask estimates, parallelism in `score`).
+0. (Done: `peerWait` 0.4.4; serial slots, `final --path`, 0.4.5; `suspicious` and baseline-grounded sub-task estimates were already done.) Left from team-trial-1: parallelism in `score` (team receipts: elapsed vs path, effort, parallelism); the `parallel` code is superseded by `--path`.
 1. Keep using `/wallpace:estimate` on real tasks (~2 weeks), in new sessions so they get the current skill. Then **Gate 2**: `wallpace score` (each receipt on its own clock) and `wallpace score --clock task_time`.
 2. Watch the bias: if receipts confirm the baseline runs high on task time, do recency weighting.
 3. Optional: one `/wallpace:calibrate` pass and a `wallpace digest` in a real project.

@@ -8,7 +8,7 @@ import { defaultConfig, loadRules } from "./config.ts";
 import { ingest } from "./ingest.ts";
 import { classify, KINDS, SIZES, type Kind, type Size } from "./rules/engine.ts";
 import {
-  ADJUSTMENTS, appendEvent, calibrate, combineActuals, isSelfClaimed, teamEffort, composeFinal, criticalPath, measuredWaits, scoreAdjustments, taskStart, trackRecord, windowFloor,
+  ADJUSTMENTS, appendEvent, calibrate, composePathFinal, estimateOf, combineActuals, isSelfClaimed, teamEffort, composeFinal, criticalPath, measuredWaits, scoreAdjustments, taskStart, trackRecord, windowFloor,
   type Adjustment, type AdjustCode, currentBaseline, EXCLUDE_REASONS, issueContext, newId, provisional, readHistory, readReceipts, remeasure,
   MIN_CODE_N, scoreReceipts, SCOPE_MAX, suspicious, type Actual, type CloseStatus, type ExcludeReason, type Provisional, type Receipt, type ReceiptState,
 } from "./receipts.ts";
@@ -28,14 +28,16 @@ function usage(): never {
   start <receipt> [--from-now] [--session <id>]
                                  open a planned receipt's window (from the prompt that gave the go)
   delete <receipt>               remove a receipt created by mistake, with its sub-tasks (the log keeps a record)
-  final <receipt> [--p80] [--adjust <code>:+<min>]... [--replan]
+  final <receipt> [--p80 | --path] [--adjust <code>:+<min>]... [--replan]
                                  issue the forecast: the baseline P50 as is (default), its P80 for a named risk,
-                                 plus coded waits (codes: wallpace final --codes). Issued once; --replan records a
+                                 or (team receipts, after declaring sub-tasks) the planned critical path, plus
+                                 coded waits (codes: wallpace final --codes). Issued once; --replan records a
                                  later forecast for the record (never scored)
   subtask <receipt> --scope "<one line>" --guess <min> [--size S|M|L] [--prompts <n>] [--kind <kind>]
-          [--p80] [--adjust <code>:+<min>]... [--after <subtask>]
+          [--p80] [--adjust <code>:+<min>]... [--after <subtask>] [--serial <min>]
                                  declare a sub-task for another session with its computed estimate; prints the id
-                                 to hand over (--after: a sub-task that must finish first)
+                                 to hand over (--after: a sub-task that must finish first; --serial: the last
+                                 minutes of it need a shared one-at-a-time resource, e.g. a shared verify)
   claim <subtask> [--session <id>] [--from-now]
                                  bind a handed-over sub-task to this session (window starts at the hand-off)
   receipts [--all]               pending receipts with provisional actuals
@@ -67,6 +69,7 @@ const opt = { scope: flag("--scope"), guess: flag("--guess"), size: flag("--size
 const adjustArgs: string[] = [];
 for (let i = argv.indexOf("--adjust"); i >= 0; i = argv.indexOf("--adjust")) adjustArgs.push(argv.splice(i, 2)[1] ?? "");
 const p80 = argv.includes("--p80") ? (argv.splice(argv.indexOf("--p80"), 1), true) : false;
+const pathFlag = argv.includes("--path") ? (argv.splice(argv.indexOf("--path"), 1), true) : false;
 const listCodes = argv.includes("--codes") ? (argv.splice(argv.indexOf("--codes"), 1), true) : false;
 const boolFlag = (name: string) => (argv.includes(name) ? (argv.splice(argv.indexOf(name), 1), true) : false);
 const replan = boolFlag("--replan");
@@ -75,6 +78,7 @@ const startNow = boolFlag("--start");
 const force = boolFlag("--force");
 const fromNow = boolFlag("--from-now");
 const afterOpt = flag("--after");
+const serialOpt = flag("--serial");
 const timeOpt = { from: flag("--from"), to: flag("--to") };
 const reasonOpt = flag("--reason");
 const historyOf = flag("--history");
@@ -166,7 +170,6 @@ function actualText(r: Receipt, a: Actual): string {
   return `${fmt(clockValue(r.clock, a))} ${clockName(r.clock)} (${fmt(a.agentWork)} agent, ${fmt(a.externalWait)} wait${del}, ${fmt(a.unobserved)} other${r.clock === "task_time" ? `; +${fmt(a.humanInLoop)} human${peer ? `, +${peer} peer` : ""}` : `, ${fmt(a.humanInLoop)} human${peer ? `, ${peer} peer` : ""}`}), ${a.humanPrompts} prompts`;
 }
 
-const estimateOf = (st: ReceiptState) => st.finalEstimate ?? st.receipt.baseline?.p50 ?? st.receipt.unaidedGuess;
 
 function pendingLine(p: Provisional): string {
   const r = p.state.receipt, a = p.actual;
@@ -345,13 +348,16 @@ try {
       if (st.closed) fail(`${arg} is closed (${st.closed.status}): a forecast is issued before the work, not after`);
       if (st.finalEstimate !== null && !replan) fail(`${arg} already has its forecast (${fmt(st.finalEstimate)}); it is final. To record a new plan for reference (not scored): add --replan`);
       const adjustments = parseAdjustments();
-      const c = composeFinal(st.receipt, p80 ? "p80" : "p50", adjustments);
+      if (pathFlag && p80) fail("--path and --p80 don't combine: the path's bound already uses the sub-tasks' P80s");
+      const pc = pathFlag ? composePathFinal(st.receipt.id, states.values(), adjustments) : null;
+      if (pathFlag && !pc) fail(`--path: ${arg} has no sub-tasks yet; declare them first (wallpace subtask ${arg} ...)`);
+      const c = pc ?? composeFinal(st.receipt, p80 ? "p80" : "p50", adjustments);
       appendEvent(cfg, { t: "final", id: st.receipt.id, at: Date.now(), finalEstimate: c.final, basis: c.basis, adjustments, ...(st.finalEstimate !== null ? { replan: true } : {}) });
       const b = st.receipt.baseline;
-      const how = c.basis === "guess" ? "no baseline: your guess" : `baseline ${c.basis.toUpperCase()} ${fmt(c.basis === "p80" ? b!.p80 : b!.p50)}`;
+      const how = c.basis === "guess" ? "no baseline: your guess" : c.basis === "path" ? `planned critical path of the sub-tasks${b ? `; solo baseline P50 ${fmt(b.p50)}` : ""}` : `baseline ${c.basis.toUpperCase()} ${fmt(c.basis === "p80" ? b!.p80 : b!.p50)}`;
       if (st.finalEstimate !== null) { console.log(`${st.receipt.id}: replan ${fmt(c.final)} recorded (${how}${adjText(adjustments)}); the issued forecast ${fmt(st.finalEstimate)} stays the scored one.`); break; }
       console.log(`${st.receipt.id}: final ${fmt(c.final)} (${how}${adjText(adjustments)}).`);
-      if (b && c.final > b.p80) console.log(`Note: above the baseline P80 (${fmt(b.p80)}); that needs waits that clearly add more than the whole baseline.`);
+      if (b && c.basis !== "path" && c.final > b.p80) console.log(`Note: above the baseline P80 (${fmt(b.p80)}); that needs waits that clearly add more than the whole baseline.`);
       const t = trackRecord(states.values(), st.receipt.model, st.receipt.clock);
       const gut = t.n ? ` My unaided guess was ${fmt(st.receipt.unaidedGuess)}; my unaided guesses have run ${factorText(t.guessFactor)} (${t.n} tasks).` : "";
       console.log(`Tell the user, in these words: "${c.bound > c.final ? `About ${fmt(c.final)}, plan for up to ${fmt(c.bound)}` : `Plan for about ${fmt(c.final)}`} (wallpace${c.basis === "guess" ? ", no history yet" : ""}).${gut}"`);
@@ -363,7 +369,7 @@ try {
         if (hist.length === 0) fail(`unknown receipt ${historyOf}`);
         for (const e of hist) {
           const what = e.t === "receipt" ? `${e.planned ? "planned" : "issued"} in ${e.sessionId.slice(0, 8)}: "${e.scope}", guess ${fmt(e.unaidedGuess)}, baseline P50 ${e.baseline ? fmt(e.baseline.p50) : "–"}`
-            : e.t === "subtask" ? `sub-task ${e.id} declared: "${e.scope}", guess ${fmt(e.unaidedGuess)}${e.finalEstimate ? `, estimate ${fmt(e.finalEstimate)}` : ""}${e.after ? `, after ${e.after}` : ""}`
+            : e.t === "subtask" ? `sub-task ${e.id} declared: "${e.scope}", guess ${fmt(e.unaidedGuess)}${e.finalEstimate ? `, estimate ${fmt(e.finalEstimate)}` : ""}${e.after ? `, after ${e.after}` : ""}${e.serial ? `, serial ${fmt(e.serial)}` : ""}`
             : e.t === "claim" ? `claimed in ${e.sessionId.slice(0, 8)}${e.windowFrom !== undefined && e.windowFrom < e.at ? `, window from ${clockTime(e.windowFrom)}` : ""}`
             : e.t === "final" ? `${e.replan ? "replan (not scored)" : "forecast issued"} ${fmt(e.finalEstimate)}${e.basis ? ` (${e.basis}${(e.adjustments ?? []).map((a) => ` ${a.ms > 0 ? "+" : "-"}${fmt(Math.abs(a.ms))} ${a.code}`).join("")})` : " (typed)"}`
             : e.t === "remeasure" ? `re-measured after a sub-task changed${e.actual ? `: now ${fmt(clockValue("task_time", e.actual))} task time` : ""}`
@@ -522,6 +528,8 @@ try {
       if (!(Number.isInteger(prompts) && prompts >= 0)) fail("--prompts must be an integer ≥ 0 (messages from a person the worker will need; the hand-off itself is from an agent)");
       if (opt.kind && ![...KINDS, "unclassified"].includes(opt.kind)) fail(`--kind must be one of ${[...KINDS, "unclassified"].join(", ")}`);
       if (afterOpt !== undefined && states.get(afterOpt)?.receipt.parent !== parent.receipt.id) fail(`--after ${afterOpt}: not a sub-task of ${parent.receipt.id}`);
+      const serialMin = serialOpt === undefined ? 0 : Number(serialOpt);
+      if (serialOpt !== undefined && !(serialMin > 0)) fail("--serial <minutes>: the part of this sub-task that waits its turn on a shared resource, > 0");
       ingest(store, cfg, undefined, rules);
       const now = Date.now();
       const id = newId(now);
@@ -535,14 +543,16 @@ try {
       const adjustments = parseAdjustments();
       const c = composeFinal({ baseline, unaidedGuess }, p80 ? "p80" : "p50", adjustments);
       const calibratedGuess = calibrate(unaidedGuess, trackRecord(states.values(), model, parent.receipt.clock));
+      const serial = Math.round(serialMin * 60_000);
+      if (serial > c.final) fail(`--serial ${serialMin}: longer than the sub-task's estimate (${fmt(c.final)})`);
       appendEvent(cfg, {
         t: "subtask", v: 1, id, parent: parent.receipt.id, at: now, scope, kind, kindSource: opt.kind ? "explicit" : "rules",
         size, clock: parent.receipt.clock, unaidedGuess, predictedHumanPrompts: prompts, ...(calibratedGuess ? { calibratedGuess } : {}),
-        baseline, model, finalEstimate: c.final, basis: c.basis, adjustments, ...(afterOpt ? { after: afterOpt } : {}),
+        baseline, model, finalEstimate: c.final, basis: c.basis, adjustments, ...(afterOpt ? { after: afterOpt } : {}), ...(serial ? { serial } : {}),
       });
       const how = c.basis === "guess" ? "no baseline: your guess" : `baseline ${c.basis.toUpperCase()} ${fmt(c.basis === "p80" ? baseline!.p80 : baseline!.p50)}${baseline ? ` (${baseline.key}, n ${baseline.n})` : ""}`;
       console.log(`Sub-task ${id} of ${parent.receipt.id}: estimate ${fmt(c.final)}, plan for up to ${fmt(c.bound)} ${clockName(parent.receipt.clock)} (${how}${adjText(adjustments)}); your guess ${fmt(unaidedGuess)} is recorded separately.`);
-      console.log(`Planned critical path of the team so far: ${fmt(criticalPath(parent.receipt.id, readReceipts(cfg).values()))}${afterOpt ? ` (this part waits for ${afterOpt})` : ""}.`);
+      console.log(`Planned critical path of the team so far: ${fmt(criticalPath(parent.receipt.id, readReceipts(cfg).values()))}${afterOpt ? ` (this part waits for ${afterOpt})` : ""}${serial ? ` (its last ${fmt(serial)} queue for the shared resource)` : ""}.`);
       console.log(`Put this in the hand-off: "Track this as wallpace sub-task ${id}: run \`wallpace claim ${id}\` before you start and \`wallpace close ${id} done\` when you finish."`);
       console.log("For your own part of the task, claim it here (wallpace claim <id>) and close it when that part is done. Sub-agents running inside this session need no sub-task: they are measured in the parent receipt.");
       break;

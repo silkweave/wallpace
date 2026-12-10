@@ -81,6 +81,8 @@ export interface SubtaskDecl {
   finalEstimate?: number; basis?: FinalBasis; adjustments?: Adjustment[];
   /** Another sub-task of the same parent that must finish first (for the team's critical path). */
   after?: string;
+  /** The last part of the estimate that needs a shared one-at-a-time resource (a shared verify, a deploy lock), ms. */
+  serial?: number;
 }
 
 export interface Claim {
@@ -105,7 +107,8 @@ export type AdjustCode = keyof typeof ADJUSTMENTS | keyof typeof RETIRED_ADJUSTM
 const ALL_ADJUSTMENTS: Record<string, number> = { ...ADJUSTMENTS, ...RETIRED_ADJUSTMENTS };
 export interface Adjustment { code: AdjustCode; ms: number }
 /** What the final starts from: the baseline P50 (default), its P80 (named risk), or the guess when there is no baseline. */
-export type FinalBasis = "p50" | "p80" | "guess";
+/** `path`: a team receipt's planned critical path over its sub-tasks. */
+export type FinalBasis = "p50" | "p80" | "guess" | "path";
 
 /** Why a receipt is left out of scoring. Fixed codes only: no free text is stored. */
 export const EXCLUDE_REASONS = ["scope-changed", "mismeasured", "test", "duplicate"] as const;
@@ -171,6 +174,8 @@ export interface ReceiptState {
   excluded: ExcludeReason | null;
   /** Set on sub-tasks: the sub-task that had to finish first. */
   after: string | null;
+  /** Set on sub-tasks: the serial slot at the end of the estimate (ms), 0 when none. */
+  serial: number;
 }
 
 export const receiptsPath = (cfg: Pick<Config, "home">) => join(cfg.home, "receipts.jsonl");
@@ -192,10 +197,11 @@ function checkEvent(e: ReceiptEvent): void {
   if ((e.t === "claim" || e.t === "resume" || e.t === "start") && !ID_RE.test(e.sessionId)) throw new Error("session id not id-like");
   if (e.t === "subtask" && !ID_RE.test(e.parent)) throw new Error("parent id not id-like");
   if (e.t === "subtask" && e.after !== undefined && !ID_RE.test(e.after)) throw new Error("after id not id-like");
+  if (e.t === "subtask" && e.serial !== undefined && !(e.serial > 0 && e.serial <= (e.finalEstimate ?? e.unaidedGuess))) throw new Error("serial slot must be > 0 and within the estimate");
   if (e.t === "exclude" && !(EXCLUDE_REASONS as readonly string[]).includes(e.reason)) throw new Error(`reason must be one of ${EXCLUDE_REASONS.join(", ")}`);
   if (e.t === "final") {
     if (!(e.finalEstimate > 0)) throw new Error("final estimate must be > 0");
-    if (e.basis !== undefined && !["p50", "p80", "guess"].includes(e.basis)) throw new Error("unknown final basis");
+    if (e.basis !== undefined && !["p50", "p80", "guess", "path"].includes(e.basis)) throw new Error("unknown final basis");
     checkAdjustments(e.adjustments, true);
   }
   if (e.t === "amend") {
@@ -226,7 +232,7 @@ export function appendEvent(cfg: Pick<Config, "home">, e: ReceiptEvent): void {
 
 const blank = (receipt: Receipt, claimed: boolean, start: number): ReceiptState => ({
   receipt, claimed, planned: false, windowStart: start, starts: claimed ? [{ sessionId: receipt.sessionId, at: start }] : [],
-  finalEstimate: null, finalAt: null, finalBasis: null, adjustments: [], replans: [], extends: 0, closed: null, segments: [], windowTo: null, excluded: null, after: null,
+  finalEstimate: null, finalAt: null, finalBasis: null, adjustments: [], replans: [], extends: 0, closed: null, segments: [], windowTo: null, excluded: null, after: null, serial: 0,
 });
 
 export function readReceipts(cfg: Pick<Config, "home">): Map<string, ReceiptState> {
@@ -248,11 +254,12 @@ export function readReceipts(cfg: Pick<Config, "home">): Map<string, ReceiptStat
       continue;
     }
     if (e.t === "subtask") {
-      const { t: _t, at, finalEstimate, basis, adjustments, after, baseline, model, ...rest } = e;
+      const { t: _t, at, finalEstimate, basis, adjustments, after, serial, baseline, model, ...rest } = e;
       const receipt: Receipt = { ...rest, t: "receipt", issuedAt: at, sessionId: "", opener: "later", model: model ?? null, baseline: baseline ?? null, ruleVersion: "", dataCutoff: 0 };
       const st = blank(receipt, false, at);
       if (finalEstimate !== undefined) { st.finalEstimate = finalEstimate; st.finalAt = at; st.finalBasis = basis ?? null; st.adjustments = adjustments ?? []; }
       st.after = after ?? null;
+      st.serial = serial ?? 0;
       out.set(e.id, st);
       continue;
     }
@@ -554,12 +561,26 @@ export function composeFinal(r: Pick<Receipt, "baseline" | "unaidedGuess">, basi
   return { basis: used, final, bound: Math.max(final, Math.round((b?.p80 ?? final) + delta)) };
 }
 
+/**
+ * A team receipt's final from its planned critical path (sub-task estimates, `after` chains, serial slots) plus
+ * adjustments; the bound is the same path over the sub-tasks' P80s. Null without sub-tasks.
+ */
+export function composePathFinal(parentId: string, states: Iterable<ReceiptState>, adjustments: Adjustment[]): { basis: FinalBasis; final: number; bound: number } | null {
+  const all = [...states];
+  if (!all.some((s) => s.receipt.parent === parentId)) return null;
+  const delta = adjustments.reduce((n, a) => n + a.ms, 0);
+  const path = criticalPath(parentId, all);
+  const slow = criticalPath(parentId, all, (s) => Math.max(estimateOf(s), s.receipt.baseline?.p80 ?? 0));
+  const final = Math.max(60_000, Math.round(path + delta));
+  return { basis: "path", final, bound: Math.max(final, Math.round(slow + delta)) };
+}
+
 const isDone = (s: ReceiptState, clock?: Clock) =>
   !s.excluded && s.closed?.status === "done" && !!s.closed.actual && clockValue(clock ?? s.receipt.clock, s.closed.actual) > 0;
 const actualOn = (s: ReceiptState, clock?: Clock) => clockValue(clock ?? s.receipt.clock, s.closed!.actual!);
 const median = (xs: number[]) => quantile([...xs].sort((a, b) => a - b), 0.5);
-/** A forecast that left the baseline P50 (typed finals were whole minutes, so within a minute counts as unmoved). */
-const movedOff = (s: ReceiptState) => !!s.receipt.baseline && s.finalEstimate !== null && Math.abs(s.finalEstimate - s.receipt.baseline.p50) >= 60_000;
+/** A forecast that left the baseline P50 by judgement (typed finals were whole minutes, so within a minute counts as unmoved). */
+const movedOff = (s: ReceiptState) => !!s.receipt.baseline && s.finalEstimate !== null && s.finalBasis !== "path" && Math.abs(s.finalEstimate - s.receipt.baseline.p50) >= 60_000;
 
 export interface TrackRecord {
   n: number;
@@ -672,21 +693,33 @@ export function deeperEffort(id: string, all: ReceiptState[], actualOf: (s: Rece
   return { effort, unmeasured };
 }
 
-/** Longest chain of sub-task estimates (by `after`) under `parentId`: the team's critical path as planned. */
-export function criticalPath(parentId: string, states: Iterable<ReceiptState>): number {
+/**
+ * The team's critical path as planned: sub-tasks start when their `after` finishes (else at once) and run their
+ * estimate, except the `serial` slot at the end, which waits for a shared one-at-a-time resource (a shared verify,
+ * a deploy lock). Slots are served in the order parts become ready. Returns the last finish.
+ */
+export const estimateOf = (s: ReceiptState) => s.finalEstimate ?? s.receipt.baseline?.p50 ?? s.receipt.unaidedGuess;
+
+export function criticalPath(parentId: string, states: Iterable<ReceiptState>, est: (s: ReceiptState) => number = estimateOf): number {
   const kids = [...states].filter((s) => s.receipt.parent === parentId);
-  const byId = new Map(kids.map((s) => [s.receipt.id, s]));
-  const memo = new Map<string, number>();
-  const est = (s: ReceiptState) => s.finalEstimate ?? s.receipt.baseline?.p50 ?? s.receipt.unaidedGuess;
-  const chain = (s: ReceiptState, depth = 0): number => {
-    const hit = memo.get(s.receipt.id);
-    if (hit !== undefined) return hit;
-    const prev = s.after && depth < kids.length ? byId.get(s.after) : undefined;
-    const v = est(s) + (prev ? chain(prev, depth + 1) : 0);
-    memo.set(s.receipt.id, v);
-    return v;
-  };
-  return kids.reduce((m, s) => Math.max(m, chain(s)), 0);
+  const ids = new Set(kids.map((s) => s.receipt.id));
+  const finish = new Map<string, number>();
+  const pending = new Set(kids);
+  let free = 0, last = 0;
+  while (pending.size > 0) {
+    // Parts whose predecessor is known (finished, missing or unrelated); a cycle is broken by dropping its `after`.
+    const startOf = (s: ReceiptState) => (s.after && ids.has(s.after) && s.after !== s.receipt.id ? finish.get(s.after) : 0);
+    let ready = [...pending].filter((s) => startOf(s) !== undefined);
+    if (ready.length === 0) ready = [...pending];
+    const readyAt = (s: ReceiptState) => (startOf(s) ?? 0) + est(s) - Math.min(s.serial, est(s));
+    const next = ready.reduce((a, b) => (readyAt(b) < readyAt(a) ? b : a));
+    const at = readyAt(next);
+    const end = next.serial > 0 ? (free = Math.max(free, at) + Math.min(next.serial, est(next))) : at;
+    finish.set(next.receipt.id, end);
+    last = Math.max(last, end);
+    pending.delete(next);
+  }
+  return last;
 }
 
 export interface EstimatorStats { medAbsLog: number; bias: number }
