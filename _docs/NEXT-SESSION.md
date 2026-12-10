@@ -6,6 +6,13 @@
 - Real store `~/.wallpace` (index rebuilt with `origins.yaml` peer patterns on 2026-12-10). Indexes all of `~/.claude/projects` (the WorkerDeck default profile).
 - **Plugin is a copy, not read in place:** `~/.claude/plugins/cache/wallpace/wallpace/<version>/`; skills run that copy's `src/cli.ts`. After skill or CLI changes: bump `.claude-plugin/plugin.json`, `claude plugin marketplace update wallpace && claude plugin update wallpace@wallpace`, then new sessions or `/reload-plugins`. `wallpace` on PATH (`bun link`) runs the repo itself: develop risky changes in a worktree while agents are collecting.
 
+## Launch (2026-12-10)
+- Repo public; npm `wallpace@0.4.6` live (published as tstrebitzer via keybridge; `npx wallpace doctor` verified from the registry). Trusted publishing not set up (offered).
+- Brand: dial app icon (direction A) in `docs/logo/` (v1 rejected kept in `docs/logo/v1/`); README banner `docs/banner.svg` with the lockup. Build scripts in /tmp (not kept).
+- Promo video v2 by WP-Mythos (peer session, Mythos model): `docs/video/` (uncommitted at handoff, ~20 MB + v1). Rebuild notes were in /tmp/wp-video2/HANDOFF.md.
+- Reddit post (r/ClaudeAI, "I'm finally getting accurate estimates with Claude"): https://www.reddit.com/r/ClaudeAI/comments/1yhdmjg/im_finally_getting_accurate_estimates_with_claude/ (in mod review at handoff). Kit on Toby's Desktop (Wallpace-Reddit).
+- Prior art: github.com/MedAdemBHA/mythical-agent-month (skill + PERT calculator, defaults from one 106-task run, multi-harness, manual calibration, no scoring loop). Ideas worth borrowing: risk class as a feature (high-risk 2.7×), usage-limit forecast, with-vs-without demo, `claude plugin eval` cases, installing skills into other harnesses.
+
 ## Repo + npm package (2026-12-10, 0.4.6)
 - GitHub `silkweave/wallpace` (private), tag `v0.4.6`. Wrapup now pushes; version bump aligned (`package.json` = `.claude-plugin/plugin.json`).
 - `npx wallpace` = `setup` (Node launcher `bin/wallpace.mjs` checks for Bun, runs `src/cli.ts`). `setup [--yes]` / `doctor`: Bun ≥ 1.3, transcripts, `claude` CLI, marketplace (checkout folder, else GitHub `silkweave/wallpace`), plugin install/update, first baseline. README + MIT LICENSE.
