@@ -42,6 +42,12 @@
 - (Earlier note) Trial parent `r-mxgyvxkr-fomu`. False alarm: sub-task `r-mxgywndz-b80r` flagged for 53 s but the measurement is right (claim 24 s after the hand-off arrived). Tune `suspicious`: instead of "< 1 min", flag substantial activity in the same chunk before the issue/claim/resume time (work started before the receipt).
 - Watch at Gate 2: do adjusted finals beat the plain P50? If the codes never help, drop adjustments and give the P50 only.
 
+## Peer vs human attribution (2026-12-10)
+- Peer messages relayed by an orchestrator arrive as plain SDK user prompts with no `origin`, so wallpace counts them as human prompts and human wait (confirmed by WP-Review on the team run).
+- Fix belongs to the orchestrator, not wallpace: the agent SDK's user message takes `origin: {kind:'peer', from, name?, fromSession?}` / `{kind:'human'}`; wallpace already maps `origin.kind` peer/coordinator → peer. WorkerDeck agreed; Toby to schedule the WorkerDeck change + a smoke that the injected origin lands in the transcript (native peer records already persist it).
+- Wallpace stays orchestrator-neutral: never parse message wrappers. Once hosts stamp `human` explicitly, consider treating absent origin as unknown instead of human.
+- Other harnesses (Codex rollouts, Gemini ACP transcripts): no origin marker today.
+
 ## Box receipt review (2026-12-10)
 - `r-mxgwzzr7-or0h` after correction: 20 min task time (+14 min human), 5 prompts. Guess 3 h (9× high), final 45 min (2.25× high), baseline P50 14 min (1.4× low, inside P80 40 min). Same pattern as the QR trial: baseline closest, the agent adjusted away from it.
 - Same baseline (feature+first+Opus, P50 14m / P80 40m) for the L refactor and an S clipping fix (`r-mxgycdjl-p8iz`): size isn't in the key. At Gate 2 check whether agent size explains the error.
