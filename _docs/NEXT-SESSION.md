@@ -1,12 +1,17 @@
 # Next session
 
-## State (2026-12-10, end of session: plugin 0.4.1)
+## State (2026-12-10, end of session: plugin 0.4.2)
 - P1-P3 committed, plus resume, corrections, computed finals, and the review fixes (`_docs/reviews/2026-12-10-response.md`). Plan: `_docs/plans/design-v1.md`.
-- Toolchain: Bun 1.4.5 + TypeScript 7.0.2. `bun run check` + `bun test` (99 tests). No lint/format yet.
+- Toolchain: Bun 1.4.5 + TypeScript 7.0.2. `bun run check` + `bun test` (100 tests). No lint/format yet.
 - Real store `~/.wallpace` (index rebuilt with `origins.yaml` peer patterns on 2026-12-10). Indexes all of `~/.claude/projects` (the WorkerDeck default profile).
 - **Plugin is a copy, not read in place:** `~/.claude/plugins/cache/wallpace/wallpace/<version>/`; skills run that copy's `src/cli.ts`. After skill or CLI changes: bump `.claude-plugin/plugin.json`, `claude plugin marketplace update wallpace && claude plugin update wallpace@wallpace`, then new sessions or `/reload-plugins`. `wallpace` on PATH (`bun link`) runs the repo itself: develop risky changes in a worktree while agents are collecting.
 
-## First thing next session: monitor Box's 4-task run
+## Box's 4-task run: done, reviewed (`_docs/research/team-trial-2.md`)
+- Clean flow, no corrections, 94% of team time inside windows. Master 12.5m vs P50 18m / critical path 15m / guess 60m; sub-tasks 1.1-1.4× high on estimates, 3.3-4.8× on guesses. Parallelism 2.5 (BOX-Review on Codex unmeasured). Summary sent to Box.
+- **Decided + built (0.4.2):** a lead may claim its own sub-task in its own session. Nested window from the claim to the close (the CLI freezes `windowTo` at close), excluded from the parent's delegated spans, counted once (`teamEffort`: `selfWork` = own parts, the rest of `own` = coordination). One own part at a time. Skill step 5 says so. Self-tested on `r-mxh1svm5-yvxl` / `r-mxh1usgy-kfcq` (3m master, 0.8m part, the time after its close went to the master). Tell Box/teams on the next run (new session or `/reload-plugins`).
+- Critical path should include serial shared-verify slots (the verify queue ended the batch).
+
+## (Done) monitor Box's 4-task run: original steps
 Box (silkweave/stack, lead session was `49da7ed8`, the team was reset, so ids may differ) started the first run on the master-receipt model at ~11:50 on 2026-12-10:
 - Master `r-mxh0vvbx-aj7s` "Step 1: 4-task batch" (est 18m), sub-tasks `r-mxh0w32b-ivns` (BOX-UX, est 12m), `r-mxh0w35g-ajl9` (BOX-Mythos, 12m), `r-mxh0w3b6-1emm` (BOX-Review, read-only audit, 15m). The 4th task is presumably Box's own part in the master.
 Steps:
