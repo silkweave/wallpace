@@ -19,6 +19,10 @@
 - Shell tools are now matched by pattern (`isShellTool`), no harness names in code; fixture renamed to `mcp__host__shell_*`.
 - First real test: Box (silkweave/stack) receipt `r-mxgwzzr7-or0h` was issued before sub-tasks existed; next team task there should use them (new session or `/reload-plugins` for the skill text).
 
+## Gap found: paused receipts can't resume (todo)
+- Box (silkweave/stack) closed `r-mxgwzzr7-or0h` as `paused` (15m task + 8m human, 2 of 3 pages) and continued in a new session; closes are final and score counts only `done`, so the continuation is unmeasured unless a new estimate is issued.
+- Proposed: `wallpace resume <id>` from any session reopens a paused receipt and adds a window in that session (multi-window receipts, reusing the claim mechanism). About 30-45 min. Until then, the skill should say: continuing a paused task in a new session = new `/wallpace:estimate` for the remainder.
+
 ## Next
 1. Keep using `/wallpace:estimate` on real tasks (~2 weeks), in new sessions so they get the current skill. Then **Gate 2**: `wallpace score` (each receipt on its own clock) and `wallpace score --clock task_time`.
 2. Watch the bias: if receipts confirm the baseline runs high on task time, do recency weighting.
