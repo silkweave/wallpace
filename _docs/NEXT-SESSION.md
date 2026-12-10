@@ -38,7 +38,8 @@
 - Why (Toby): LLMs over-estimate and then split the difference with the baseline (QR: guess 3 h, baseline 23 min, final 2 h).
 - `final <id>` takes no number: baseline P50 by default, `--p80` for a named risk, `--adjust <code>:±<min>` with fixed codes (build, ci, deploy, test-suite, external, browser, migration, multi-part: +; small-change, known-fix, mechanical, partly-done: −). Typed finals before this show as "(typed)" in `--history`.
 - `estimate` prints the agent's track record (guess ÷ actual, per model once it has 3 done receipts, else pooled; how often moving off the baseline made it worse). `final` prints the sentence for the user, incl. the unaided guess and its factor. `score` lists each code (final vs plain baseline).
-- First multi-agent trial (Box, parent `r-mxgyvxkr-fomu`, 3 sub-tasks) running. False alarm: sub-task `r-mxgywndz-b80r` flagged for 53 s but the measurement is right (claim 24 s after the hand-off arrived). Tune `suspicious`: instead of "< 1 min", flag substantial activity in the same chunk before the issue/claim/resume time (work started before the receipt).
+- First multi-agent trial done: `_docs/research/team-trial-1.md` (9m elapsed, 17m effort, parallelism 1.8; the solo baseline P50 14m predicted effort, not elapsed). Proposed next: `parallel` (−) code + skill "lead's final = critical path", baseline-grounded `subtask` estimates, parallelism in `score`, wait codes only for multi-minute waits, peer messages ≠ human time.
+- (Earlier note) Trial parent `r-mxgyvxkr-fomu`. False alarm: sub-task `r-mxgywndz-b80r` flagged for 53 s but the measurement is right (claim 24 s after the hand-off arrived). Tune `suspicious`: instead of "< 1 min", flag substantial activity in the same chunk before the issue/claim/resume time (work started before the receipt).
 - Watch at Gate 2: do adjusted finals beat the plain P50? If the codes never help, drop adjustments and give the P50 only.
 
 ## Box receipt review (2026-12-10)
