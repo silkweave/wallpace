@@ -8,7 +8,7 @@ import { defaultConfig, loadRules } from "./config.ts";
 import { ingest } from "./ingest.ts";
 import { classify, KINDS, SIZES, type Kind, type Size } from "./rules/engine.ts";
 import {
-  ADJUSTMENTS, appendEvent, calibrate, combineActuals, composeFinal, criticalPath, measuredWaits, scoreAdjustments, taskStart, trackRecord, windowFloor,
+  ADJUSTMENTS, appendEvent, calibrate, deeperEffort, combineActuals, composeFinal, criticalPath, measuredWaits, scoreAdjustments, taskStart, trackRecord, windowFloor,
   type Adjustment, type AdjustCode, currentBaseline, EXCLUDE_REASONS, issueContext, newId, provisional, readHistory, readReceipts, remeasure, rollUp,
   MIN_CODE_N, scoreReceipts, SCOPE_MAX, suspicious, type Actual, type CloseStatus, type ExcludeReason, type Provisional, type Receipt, type ReceiptState,
 } from "./receipts.ts";
@@ -187,9 +187,9 @@ function printReceipts(shown: ReceiptState[], all: ReceiptState[]): void {
     for (const c of kids) if (ids.has(c.receipt.id)) print(c, depth + 1);
     const pa = actualOf(s);
     if (kids.length > 0 && pa) {
-      const e = rollUp(pa, kids.map(actualOf), s.receipt.clock);
+      const e = rollUp(pa, kids.map(actualOf), s.receipt.clock, deeperEffort(s.receipt.id, all, actualOf, s.receipt.clock));
       const incomplete = kids.some((c) => !c.closed) || e.unmeasured > 0;
-      console.log(`${"  ".repeat(depth + 1)}team${incomplete ? " (provisional)" : ""}: ${fmt(e.elapsed)} elapsed, effort ${fmt(e.total)} (${fmt(e.own)} here + ${fmt(e.subtasks)} in ${kids.length} sub-task${kids.length > 1 ? "s" : ""}${e.unmeasured ? `, ${e.unmeasured} unmeasured` : ""}), parallelism ${e.parallelism.toFixed(1)}; planned critical path ${fmt(criticalPath(s.receipt.id, all))}`);
+      console.log(`${"  ".repeat(depth + 1)}team${incomplete ? " (provisional)" : ""}: ${fmt(e.elapsed)} elapsed, effort ${fmt(e.total)} (${fmt(e.own)} ${s.receipt.parent ? "here" : "lead/coordination"} + ${fmt(e.subtasks)} in sub-tasks${e.unmeasured ? `, ${e.unmeasured} unmeasured` : ""}), parallelism ${e.parallelism.toFixed(1)}; planned critical path ${fmt(criticalPath(s.receipt.id, all))}`);
     }
   };
   for (const s of shown) if (!s.receipt.parent || !ids.has(s.receipt.parent)) print(s, 0);
@@ -620,7 +620,7 @@ try {
       }
       // Team runs: closed done parents with sub-tasks; parallelism is a retrospective diagnostic, not an estimator.
       const teams = all.filter((p) => !p.receipt.parent && p.closed?.status === "done" && p.closed.actual && all.some((c) => c.receipt.parent === p.receipt.id))
-        .map((p) => { const kids = all.filter((c) => c.receipt.parent === p.receipt.id); return rollUp(p.closed!.actual!, kids.map((c) => c.closed?.actual ?? null), clockFlag ?? p.receipt.clock); });
+        .map((p) => { const kids = all.filter((c) => c.receipt.parent === p.receipt.id); const c = clockFlag ?? p.receipt.clock; const act = (x: ReceiptState) => x.closed?.actual ?? null; return rollUp(p.closed!.actual!, kids.map(act), c, deeperEffort(p.receipt.id, all, act, c)); });
       if (teams.length) {
         const med = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor((xs.length - 1) / 2)]!;
         console.log(`\n${teams.length} team run${teams.length > 1 ? "s" : ""}: median parallelism ${med(teams.map((t) => t.parallelism)).toFixed(1)}, elapsed ${fmt(med(teams.map((t) => t.elapsed)))}, effort ${fmt(med(teams.map((t) => t.total)))}${teams.some((t) => t.unmeasured) ? `; ${teams.reduce((n, t) => n + t.unmeasured, 0)} sub-task(s) unmeasured` : ""}`);

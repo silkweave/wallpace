@@ -37,7 +37,7 @@
 ## Planned receipts + delete (2026-12-10, built, 0.4.0)
 - From Box's 4-task prep: `estimate` opened windows while Toby was still deciding; Box hand-removed 7 records (backup `/tmp/wallpace-receipts-backup-20261210.jsonl`; log verified intact).
 - `estimate --plan` (no window), `start <id>` (window from the go prompt; `--from-now`), claims refused while the parent is planned, `close` of a planned receipt only `abandoned`; `delete <id>` (appended record; drops sub-tasks too). Default `estimate` still starts the clock (Toby may flip it).
-- Open design question (Toby): how to account a lead/liaison agent that orchestrates several tasks at once. Today: one batch parent with sub-tasks.
+- Lead/liaison model (agreed with Toby): one master receipt for the lead, scored on batch elapsed; tasks are sub-tasks (nesting allowed: workers split their part); the lead's own time is reported as coordination, not split per task. Effort = each level's own time once (hand-off latency is elapsed, not effort), so a strict hand-off shows parallelism < 1. Per-task ready times (lead closes each task after its check) only if Toby plans per task.
 
 ## Review fixes (2026-12-10, built)
 - All WP-Review/WP-Neon findings addressed, Neon preferred on conflicts; table in `_docs/reviews/2026-12-10-response.md`.

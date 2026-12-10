@@ -106,7 +106,9 @@ describe("sub-tasks", () => {
     expect(e.elapsed).toBe(min(36));
     expect(e.subtasks).toBe(min(30) - (min(5) + sec(5)));
     expect(e.own + e.subtasks).toBe(e.total);
-    expect(e.parallelism).toBeCloseTo(1, 6);
+    // A strict hand-off: nobody works in parallel, and the pick-up latency is elapsed but not effort, so < 1.
+    expect(e.own).toBe(e.elapsed - (a.delegatedWait ?? 0) - a.unobserved);
+    expect(e.parallelism).toBeLessThan(1);
 
     // Sub-tasks score against the declarer's guess.
     const s = scoreReceipts([states.get("r-sub")!]);

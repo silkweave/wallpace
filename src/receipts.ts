@@ -617,12 +617,34 @@ export interface Effort { elapsed: number; own: number; subtasks: number; total:
  * (elapsed minus delegated waits), and the sub-tasks' measured time. Parallelism = total effort / elapsed.
  * `unmeasured` counts sub-tasks without an actual (not claimed, or nothing measured): their effort is missing.
  */
-export function rollUp(parent: Actual, children: (Actual | null)[], clock: Clock): Effort {
+export function rollUp(parent: Actual, children: (Actual | null)[], clock: Clock, deeper: { effort: number; unmeasured: number } = { effort: 0, unmeasured: 0 }): Effort {
   const elapsed = clockValue(clock, parent);
-  const own = Math.max(0, elapsed - (parent.delegatedWait ?? 0));
-  const subtasks = children.reduce((sum, a) => sum + (a ? clockValue(clock, a) : 0), 0);
+  const own = ownTime(parent, clock);
+  // A sub-task's effort is its own time: its waits on its own sub-tasks are not work; their effort comes in `deeper`.
+  const subtasks = children.reduce((sum, a) => sum + (a ? ownTime(a, clock) : 0), 0) + deeper.effort;
   const total = own + subtasks;
-  return { elapsed, own, subtasks, total, parallelism: elapsed > 0 ? total / elapsed : 0, unmeasured: children.filter((a) => !a).length };
+  return { elapsed, own, subtasks, total, parallelism: elapsed > 0 ? total / elapsed : 0, unmeasured: children.filter((a) => !a).length + deeper.unmeasured };
+}
+
+/**
+ * Time a receipt's session worked on it: elapsed minus waits on its sub-tasks. For a receipt that delegated, the
+ * unobserved gaps are hand-off latency (between a hand-off and the pick-up): part of elapsed, not of effort.
+ */
+export const ownTime = (a: Actual, clock: Clock) =>
+  Math.max(0, clockValue(clock, a) - (a.delegatedWait ?? 0) - (a.delegatedWait ? a.unobserved : 0));
+
+/** Effort of everything below the direct sub-tasks of `id` (their sub-tasks, recursively), for `rollUp`'s `deeper`. */
+export function deeperEffort(id: string, all: ReceiptState[], actualOf: (s: ReceiptState) => Actual | null, clock: Clock): { effort: number; unmeasured: number } {
+  let effort = 0, unmeasured = 0;
+  const walk = (pid: string, level: number): void => {
+    if (level > 8) return; // guard against malformed cycles
+    for (const c of all.filter((x) => x.receipt.parent === pid)) {
+      if (level >= 2) { const a = actualOf(c); if (a) effort += ownTime(a, clock); else unmeasured++; }
+      walk(c.receipt.id, level + 1);
+    }
+  };
+  walk(id, 1);
+  return { effort, unmeasured };
 }
 
 /** Longest chain of sub-task estimates (by `after`) under `parentId`: the team's critical path as planned. */

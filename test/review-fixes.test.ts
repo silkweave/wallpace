@@ -6,7 +6,7 @@ import { defaultConfig, loadRules, originsPath } from "../src/config.ts";
 import { ingest } from "../src/ingest.ts";
 import {
   appendEvent, calibrate, combineActuals, criticalPath, issueContext, provisional, readReceipts, remeasure, rollUp, scoreReceipts, suspicious,
-  taskStart, trackRecord, windowFloor, type Actual, type Receipt, type SubtaskDecl,
+  taskStart, trackRecord, windowFloor, deeperEffort, type Actual, type Receipt, type SubtaskDecl,
 } from "../src/receipts.ts";
 import { parseRules } from "../src/rules/engine.ts";
 import { Store } from "../src/store/db.ts";
@@ -315,5 +315,42 @@ describe("planned receipts and delete", () => {
     const states = readReceipts(cfg);
     expect([...states.keys()]).toEqual(["r-b"]);
     expect(scoreReceipts(states.values()).status.issued).toBe(1);
+  });
+});
+
+describe("nested teams", () => {
+  test("a worker can split its part; effort counts each level's own time once", () => {
+    // Lead s1: 0-2 hand-off, waits, 30-32 wrap-up. Worker s2: 3-6 own work, waits on s3, 25-28 integrates.
+    // Helper s3: 7-24.
+    write(new Trace("s1").prompt(0, "batch").say(min(2)).prompt(min(30), "A done", { origin: { kind: "peer" } }).say(min(32)));
+    write(new Trace("s2").prompt(min(3), "part A", { origin: { kind: "peer" } }).say(min(6)).prompt(min(25), "A1 done", { origin: { kind: "peer" } }).say(min(28)));
+    write(new Trace("s3").prompt(min(7), "part A1", { origin: { kind: "peer" } }).say(min(12)).say(min(18)).say(min(24)));
+    ingest(store, cfg);
+    const decl = (id: string, parent: string, at: number): SubtaskDecl => ({ t: "subtask", v: 1, id, parent, at: T0 + at, scope: id, kind: "feature", kindSource: "explicit", size: "M", clock: "task_time", unaidedGuess: min(10), predictedHumanPrompts: 0 });
+    const claim = (id: string, sessionId: string, at: number) => ({ t: "claim" as const, id, at: T0 + at, sessionId, opener: "first" as const, model: null, baseline: null, ruleVersion: "x", dataCutoff: T0, windowFrom: T0 + at });
+    appendEvent(cfg, receipt("r-m", min(1), { windowFrom: T0 }));
+    appendEvent(cfg, decl("r-a", "r-m", min(1)));
+    appendEvent(cfg, claim("r-a", "s2", min(3)));
+    appendEvent(cfg, decl("r-a1", "r-a", min(6)));
+    appendEvent(cfg, claim("r-a1", "s3", min(7)));
+    const closeNow = (id: string, at: number) => {
+      const states = readReceipts(cfg);
+      const [p] = provisional(store, cfg, [states.get(id)!], T0 + at, states.values());
+      appendEvent(cfg, { t: "close", id, at: T0 + at, status: "done", actual: p!.actual });
+    };
+    closeNow("r-a1", min(24) + sec(1));
+    closeNow("r-a", min(28) + sec(1));
+    closeNow("r-m", min(60));
+    const states = [...readReceipts(cfg).values()];
+    const act = (s: (typeof states)[number]) => s.closed?.actual ?? null;
+    const m = states.find((s) => s.receipt.id === "r-m")!;
+    const kids = states.filter((s) => s.receipt.parent === "r-m");
+    const e = rollUp(act(m)!, kids.map(act), "task_time", deeperEffort("r-m", states, act, "task_time"));
+    const a = act(states.find((s) => s.receipt.id === "r-a")!)!;
+    expect(a.delegatedWait).toBeGreaterThan(min(15)); // the worker waited on its helper
+    expect(e.elapsed).toBe(min(32));
+    // Effort: lead 4m own (0-2, 30-32) + worker 6m own (3-6, 25-28) + helper 17m (7-24).
+    expect(e.total).toBe(min(4) + min(6) + min(17));
+    expect(e.unmeasured).toBe(0);
   });
 });
