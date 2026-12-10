@@ -2,7 +2,7 @@
 
 ## State (2026-12-10, collection started)
 - P1-P3 committed; on top (2026-12-10): task_time clock, local marketplace, baseline-first + agent-close skill steps, sub-tasks, resume (+ `--from-start`). Plan: `_docs/plans/design-v1.md`.
-- Toolchain: Bun 1.4.5 + TypeScript 7.0.2. `bun run check` + `bun test` (69 tests). No lint/format yet.
+- Toolchain: Bun 1.4.5 + TypeScript 7.0.2. `bun run check` + `bun test` (75 tests). No lint/format yet.
 - Real store `~/.wallpace` exists (3,515 files, ~5,800 chunks, 305 MB). Indexes all of `~/.claude/projects`, which is the WorkerDeck default profile (`~/.claude` → `~/.workerdeck/profiles/claude-personal`).
 - Plugin installed in the default profile: `claude plugin marketplace add ~/projects/ai/wallpace` + `claude plugin install wallpace@wallpace`. Read in place: skill edits are live in new sessions. `wallpace` on PATH via `bun link`. `${CLAUDE_SKILL_DIR}` resolves.
 
@@ -25,17 +25,20 @@
 - `resume --from-start` backdates the new window to the start of the session's current chunk (for work done before resuming). Used once to correct Box's receipt: it had resumed after finishing; the late resume + close were removed from `receipts.jsonl` (backup `receipts.jsonl.bak-2026-12-10`) and re-recorded: 20m task + 14m human, 5 prompts.
 - Not handled: a resumed sub-task's combined span (pause included) feeds its parent's delegated spans; rare, revisit if it shows up.
 
-## Scores so far (2 done receipts, 2026-12-10)
+## Scores so far (2 done receipts, 2026-12-10; Box counted after its correction)
 - task_time: unaided guess ×6.5 off, final ×2.7, **baseline P50 ×1.5**; baseline P80 covered both; prompts ×1.1.
 
-## First thing next session: record corrections (approved by Toby, ~45-60 min)
-Append-only correction events, never file edits; windows and status are correctable, estimates (guess, baseline, final) and measured actuals are not.
-- `wallpace reopen <id>`: undo a close (any status) → open again, window recomputed.
-- `wallpace amend <id> --from <time> / --to <time>`: move a window's start or end (e.g. a late resume, a premature close).
-- `wallpace exclude <id> --reason scope-changed|mismeasured|test|duplicate` / `include <id>`: drop from or restore to scoring (fixed codes, no free text).
-- `wallpace receipts --history <id>`: the event trail incl. corrections.
-- Calibrate skill flags suspicious receipts (0-minute actual, close seconds after a resume) and proposes the correction; estimate skill points to `amend`/`reopen` for self-correction.
-- Today's manual surgery on Box's receipt would then be `amend --from`.
+## Record corrections (2026-12-10, built)
+- `reopen <id>` (undo any close), `amend <id> --from/--to <HH:MM|ISO|ms>` (current window; on a closed receipt the actual is re-measured from the transcript and stored on the amend event, the frozen end stays unless `--to`), `exclude <id> --reason scope-changed|mismeasured|test|duplicate` / `include <id>`, `receipts --history <id>`.
+- `receipts` ends with "Check these" for closed receipts with < 1 min measured or a close within 2 min of a resume; calibrate skill step 0 proposes the fix, estimate skill step 4 lists the self-corrections. `close` on a closed receipt points to reopen/amend.
+- Fixed on the way: a second resume counted the first window twice (a close freezes the combined actual; resume now replaces segments with it instead of appending). The real store had no double resume.
+- `amend --from` may not reach into an earlier (paused) segment; amending older segments isn't supported.
+
+## Box receipt review (2026-12-10)
+- `r-mxgwzzr7-or0h` after correction: 20 min task time (+14 min human), 5 prompts. Guess 3 h (9× high), final 45 min (2.25× high), baseline P50 14 min (1.4× low, inside P80 40 min). Same pattern as the QR trial: baseline closest, the agent adjusted away from it.
+- Same baseline (feature+first+Opus, P50 14m / P80 40m) for the L refactor and an S clipping fix (`r-mxgycdjl-p8iz`): size isn't in the key. At Gate 2 check whether agent size explains the error.
+- That fix was rule-classified `feature`; agents should pass `--kind` (or the rules mislabel fixes).
+- Toby is preparing a multi-agent task with Box: first real sub-task test.
 
 ## Next
 1. Keep using `/wallpace:estimate` on real tasks (~2 weeks), in new sessions so they get the current skill. Then **Gate 2**: `wallpace score` (each receipt on its own clock) and `wallpace score --clock task_time`.

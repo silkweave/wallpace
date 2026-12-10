@@ -64,6 +64,14 @@ Closing right away freezes the exact window, so the measured time is the cleanes
 
 If the work continued in a later chunk (after a break of more than 15 minutes that no open sub-task covered), run `close <receipt> merge` once per later chunk before `done`. Receipts left open are asked about at the next estimate.
 
+**Fixing a receipt you recorded wrong** (corrections are logged, nothing is rewritten; estimates can't be changed, only the window and status):
+
+- closed too early, or with the wrong status: `bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" reopen <receipt>`, then close it again;
+- the window starts or ends at the wrong time (e.g. you resumed after the work was already done): `bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" amend <receipt> --from <HH:MM>` and/or `--to <HH:MM>`; the time is measured again over the new window;
+- the receipt doesn't measure the estimated task at all: `bun "${CLAUDE_SKILL_DIR}/../../src/cli.ts" exclude <receipt> --reason scope-changed|mismeasured|test|duplicate`.
+
+`receipts --history <receipt>` shows every event of a receipt, corrections included.
+
 ## 5. Hand parts of the task to other agents (optional)
 
 When you give part of this task to an agent in **another session** (a teammate agent, another CLI, another machine), declare it as a sub-task first, with your own estimate for that part:

@@ -68,6 +68,10 @@ export interface Claim {
 
 export type CloseStatus = "done" | "paused" | "abandoned";
 
+/** Why a receipt is left out of scoring. Fixed codes only: no free text is stored. */
+export const EXCLUDE_REASONS = ["scope-changed", "mismeasured", "test", "duplicate"] as const;
+export type ExcludeReason = (typeof EXCLUDE_REASONS)[number];
+
 export type ReceiptEvent =
   | Receipt
   | SubtaskDecl
@@ -76,7 +80,16 @@ export type ReceiptEvent =
   | { t: "extend"; id: string; at: number }
   | { t: "close"; id: string; at: number; status: CloseStatus; actual: Actual | null }
   /** Reopen a paused receipt with a new window in `sessionId` (any session, e.g. the next one). */
-  | { t: "resume"; id: string; at: number; sessionId: string };
+  | { t: "resume"; id: string; at: number; sessionId: string }
+  /**
+   * Corrections. Windows and status are correctable; estimates and measured clocks are not (an amended window
+   * is measured again from the transcript). `reopen` undoes a close of any status. `amend` moves the current
+   * window's start and/or end; on a closed receipt it carries the actual re-measured over the new window.
+   */
+  | { t: "reopen"; id: string; at: number }
+  | { t: "amend"; id: string; at: number; from?: number; to?: number; actual?: Actual | null }
+  | { t: "exclude"; id: string; at: number; reason: ExcludeReason }
+  | { t: "include"; id: string; at: number };
 
 export interface ReceiptState {
   /** For an unclaimed sub-task, `sessionId` is "" and `issuedAt` is the declaration time. */
@@ -87,8 +100,12 @@ export interface ReceiptState {
   /** Number of following chunks merged into this receipt's window. */
   extends: number;
   closed: { status: CloseStatus; actual: Actual | null; at: number } | null;
-  /** Windows of earlier sessions, frozen when the receipt was paused before a `resume`. */
+  /** Earlier windows combined, frozen when the receipt was paused before a `resume`. */
   segments: Actual[];
+  /** End of the current window set by `amend --to` (otherwise it follows the chunks). */
+  windowTo: number | null;
+  /** Left out of scoring, with the reason code. */
+  excluded: ExcludeReason | null;
 }
 
 export const receiptsPath = (cfg: Pick<Config, "home">) => join(cfg.home, "receipts.jsonl");
@@ -101,6 +118,12 @@ function checkEvent(e: ReceiptEvent): void {
   if (!ID_RE.test(e.id)) throw new Error("receipt id not id-like");
   if ((e.t === "claim" || e.t === "resume") && !ID_RE.test(e.sessionId)) throw new Error("session id not id-like");
   if (e.t === "subtask" && !ID_RE.test(e.parent)) throw new Error("parent id not id-like");
+  if (e.t === "exclude" && !(EXCLUDE_REASONS as readonly string[]).includes(e.reason)) throw new Error(`reason must be one of ${EXCLUDE_REASONS.join(", ")}`);
+  if (e.t === "amend") {
+    if (e.from === undefined && e.to === undefined) throw new Error("amend needs from and/or to");
+    if ([e.from, e.to].some((x) => x !== undefined && !Number.isFinite(x))) throw new Error("amend times must be numbers");
+    if (e.from !== undefined && e.to !== undefined && e.from >= e.to) throw new Error("amend: from must be before to");
+  }
   if (e.t !== "receipt" && e.t !== "subtask") return;
   if (e.t === "receipt" && !ID_RE.test(e.sessionId)) throw new Error("session id not id-like");
   if (e.scope.length === 0 || e.scope.length > SCOPE_MAX || /[\r\n]/.test(e.scope)) throw new Error(`scope must be one line of 1-${SCOPE_MAX} chars`);
@@ -124,22 +147,35 @@ export function readReceipts(cfg: Pick<Config, "home">): Map<string, ReceiptStat
     if (!line) continue;
     let e: ReceiptEvent;
     try { e = JSON.parse(line); } catch { continue; }
-    if (e.t === "receipt") { out.set(e.id, { receipt: e, claimed: true, finalEstimate: null, extends: 0, closed: null, segments: [] }); continue; }
+    if (e.t === "receipt") { out.set(e.id, { receipt: e, claimed: true, finalEstimate: null, extends: 0, closed: null, segments: [], windowTo: null, excluded: null }); continue; }
     if (e.t === "subtask") {
       const { t: _t, at, ...rest } = e;
       const receipt: Receipt = { ...rest, t: "receipt", issuedAt: at, sessionId: "", opener: "first", model: null, baseline: null, ruleVersion: "", dataCutoff: 0 };
-      out.set(e.id, { receipt, claimed: false, finalEstimate: null, extends: 0, closed: null, segments: [] });
+      out.set(e.id, { receipt, claimed: false, finalEstimate: null, extends: 0, closed: null, segments: [], windowTo: null, excluded: null });
       continue;
     }
     const st = out.get(e.id);
     if (!st) continue;
+    // Corrections apply whether the receipt is open or closed.
+    if (e.t === "exclude") { st.excluded = e.reason; continue; }
+    if (e.t === "include") { st.excluded = null; continue; }
+    if (e.t === "amend") {
+      if (!st.claimed) continue;
+      if (e.from !== undefined) st.receipt = { ...st.receipt, issuedAt: e.from };
+      if (e.to !== undefined) st.windowTo = e.to;
+      if (st.closed && e.actual !== undefined) st.closed = { ...st.closed, actual: e.actual };
+      continue;
+    }
     if (st.closed) {
-      // Closed receipts are final, except that a paused one can be resumed: its window so far is kept.
-      if (e.t === "resume" && st.closed.status === "paused") {
-        if (st.closed.actual) st.segments.push(st.closed.actual);
+      // Closed receipts are final, except that a close can be undone and a paused one can be resumed.
+      if (e.t === "reopen") st.closed = null;
+      else if (e.t === "resume" && st.closed.status === "paused") {
+        // A close freezes the combined actual of all windows so far: it replaces the earlier segments.
+        if (st.closed.actual) st.segments = [st.closed.actual];
         st.receipt = { ...st.receipt, sessionId: e.sessionId, issuedAt: e.at };
         st.closed = null;
         st.extends = 0;
+        st.windowTo = null;
       }
       continue;
     }
@@ -237,7 +273,7 @@ export function provisional(store: Store, cfg: Config, states: Iterable<ReceiptS
     });
     const delegated = bridgeSpans(spans, cfg.idleCapMs);
     const childOpen = all.some((c) => c.receipt.parent === r.id && !c.closed);
-    if (chunks.length === 0) return { state, actual: combineActuals(state.segments), settled: Number.isFinite(next) && !childOpen };
+    if (chunks.length === 0) return { state, actual: combineActuals(state.segments), settled: (Number.isFinite(next) || state.windowTo !== null) && !childOpen };
     // Last chunk in the window: manual merges, then any chunk reached across a gap covered by delegated work.
     const covered = (from: number, to: number) => delegated.some(([s, e]) => s <= from + cfg.idleCapMs && e >= to - cfg.idleCapMs);
     let li = Math.min(state.extends, chunks.length - 1);
@@ -245,6 +281,7 @@ export function provisional(store: Store, cfg: Config, states: Iterable<ReceiptS
     let end = chunks[li]!.end;
     // Sub-tasks still running (or finished) after this session's last activity extend the window to their end.
     for (const [s, e] of delegated) if (s <= end + cfg.idleCapMs && e > end) end = e;
+    if (state.windowTo !== null) end = state.windowTo; // amended end overrides the chunk rule
     end = Math.min(end, next);
     const m = measureWindow(loadSession(store, r.sessionId), cfg, r.issuedAt, end, delegated);
     const actual: Actual | null = m && {
@@ -253,9 +290,49 @@ export function provisional(store: Store, cfg: Config, states: Iterable<ReceiptS
       ...(m.delegatedWait > 0 ? { delegatedWait: m.delegatedWait } : {}),
       humanPrompts: m.humanPrompts, turns: m.turns,
     };
-    const chunkOver = chunks.length > li + 1 || now - end > cfg.idleCapMs;
+    const chunkOver = chunks.length > li + 1 || now - end > cfg.idleCapMs || (state.windowTo !== null && now > state.windowTo);
     return { state, actual: combineActuals([...state.segments, actual]), settled: !childOpen && (Number.isFinite(next) || chunkOver) };
   });
+}
+
+/** Measure a receipt's window as if it were open (for `amend` on a closed receipt). */
+export function remeasure(store: Store, cfg: Config, state: ReceiptState, context: Iterable<ReceiptState>, now = Date.now()): Actual | null {
+  return provisional(store, cfg, [{ ...state, closed: null }], now, context)[0]!.actual;
+}
+
+/** All events for one receipt id, in log order (for `receipts --history`). */
+export function readHistory(cfg: Pick<Config, "home">, id: string): ReceiptEvent[] {
+  const path = receiptsPath(cfg);
+  if (!existsSync(path)) return [];
+  const out: ReceiptEvent[] = [];
+  for (const line of readFileSync(path, "utf8").split("\n")) {
+    if (!line) continue;
+    try { const e = JSON.parse(line) as ReceiptEvent; if (e.id === id || (e.t === "subtask" && e.parent === id)) out.push(e); } catch { /* skip */ }
+  }
+  return out;
+}
+
+export interface Suspect { id: string; problem: string; fix: string }
+
+/**
+ * Closed receipts whose measurement looks wrong: a near-zero actual, or a close within two minutes of a resume
+ * (the work was likely done before resuming). Each comes with the correction to propose.
+ */
+export function suspicious(cfg: Pick<Config, "home">, states: Iterable<ReceiptState>): Suspect[] {
+  const out: Suspect[] = [];
+  for (const s of states) {
+    if (!s.closed || s.excluded || s.closed.status === "abandoned") continue;
+    const id = s.receipt.id;
+    const a = s.closed.actual;
+    const v = a ? clockValue(s.receipt.clock, a) : 0;
+    if (s.claimed && v < 60_000) out.push({ id, problem: `measured ${Math.round(v / 1000)} s`, fix: `wallpace amend ${id} --from <start>, or wallpace exclude ${id} --reason mismeasured` });
+    const hist = readHistory(cfg, id);
+    const lastResume = hist.findLast((e) => e.t === "resume");
+    const lastClose = hist.findLast((e) => e.t === "close");
+    if (lastResume && lastClose && lastClose.at > lastResume.at && lastClose.at - lastResume.at < 120_000)
+      out.push({ id, problem: "closed within 2 min of resuming (work likely done before the resume)", fix: `wallpace amend ${id} --from <when the work started>` });
+  }
+  return out;
 }
 
 export interface Effort { elapsed: number; own: number; subtasks: number; total: number; parallelism: number }
@@ -281,7 +358,7 @@ export interface PairedScore { n: number; guess: number; baseline: number; final
  */
 export function scoreReceipts(states: Iterable<ReceiptState>, clock?: Clock): PairedScore {
   const act = (s: ReceiptState) => clockValue(clock ?? s.receipt.clock, s.closed!.actual!);
-  const done = [...states].filter((s) => s.closed?.status === "done" && s.closed.actual && act(s) > 0);
+  const done = [...states].filter((s) => !s.excluded && s.closed?.status === "done" && s.closed.actual && act(s) > 0);
   const med = (xs: number[]) => quantile(xs.sort((a, b) => a - b), 0.5);
   const err = (est: number | null | undefined, act: number) => (est && est > 0 ? Math.abs(Math.log(act / est)) : NaN);
   const rows = done.map((s) => ({ s, a: s.closed!.actual!, t: act(s) }));

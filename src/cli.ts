@@ -8,8 +8,8 @@ import { defaultConfig, loadRules } from "./config.ts";
 import { ingest } from "./ingest.ts";
 import { classify, KINDS, SIZES, type Kind, type Size } from "./rules/engine.ts";
 import {
-  appendEvent, combineActuals, currentBaseline, issueContext, newId, provisional, readReceipts, rollUp, scoreReceipts, SCOPE_MAX,
-  type Actual, type CloseStatus, type Provisional, type Receipt, type ReceiptState,
+  appendEvent, combineActuals, currentBaseline, EXCLUDE_REASONS, issueContext, newId, provisional, readHistory, readReceipts, remeasure, rollUp,
+  scoreReceipts, SCOPE_MAX, suspicious, type Actual, type CloseStatus, type ExcludeReason, type Provisional, type Receipt, type ReceiptState,
 } from "./receipts.ts";
 import { Store } from "./store/db.ts";
 
@@ -27,10 +27,16 @@ function usage(): never {
                                  declare a sub-task for another session; prints the id to hand over
   claim <subtask> [--session <id>]  bind a handed-over sub-task to this session (start its window)
   receipts [--all]               pending receipts with provisional actuals
+  receipts --history <receipt>   every event of a receipt, corrections included
   close <receipt> done|merge|paused|abandoned
   resume <receipt> [--from-start] [--session <id>]
                                  continue a paused receipt in this session (--from-start: from the start of
                                  this session's current chunk, for work done before resuming)
+  reopen <receipt>               undo a close (any status); the window is measured again
+  amend <receipt> [--from <time>] [--to <time>]
+                                 move the current window's start/end (time: HH:MM today, ISO, or epoch ms)
+  exclude <receipt> --reason scope-changed|mismeasured|test|duplicate   leave out of scoring
+  include <receipt>              score it again
   score [--clock <clock>]        paired scoring over closed receipts (default: each receipt's own clock)
   digest [--all] [--limit <n>]   calibration digest for this project (prompt samples are printed, never stored)
   rules show | diff <file> | apply <file>`);
@@ -46,6 +52,9 @@ const clock: Clock = clockFlag ?? DEFAULT_CLOCK;
 const clockName = (c: Clock) => (c === "task_time" ? "task time" : "engaged");
 const limit = flag("--limit");
 const opt = { scope: flag("--scope"), guess: flag("--guess"), size: flag("--size"), prompts: flag("--prompts"), kind: flag("--kind"), session: flag("--session") };
+const timeOpt = { from: flag("--from"), to: flag("--to") };
+const reasonOpt = flag("--reason");
+const historyOf = flag("--history");
 const fromStart = argv.includes("--from-start") ? (argv.splice(argv.indexOf("--from-start"), 1), true) : false;
 const showAll = argv.includes("--all") ? (argv.splice(argv.indexOf("--all"), 1), true) : false;
 const [cmd, arg, arg2] = argv;
@@ -54,6 +63,22 @@ function fail(msg: string): never {
   console.error(`wallpace: ${msg}`);
   process.exit(2);
 }
+
+/** HH:MM[:SS] (today, local; yesterday if that is still ahead), ISO date-time, or epoch ms. */
+function parseTime(s: string, now = Date.now()): number {
+  if (/^\d{12,}$/.test(s)) return Number(s);
+  const hm = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(s);
+  if (hm) {
+    const d = new Date(now);
+    d.setHours(Number(hm[1]), Number(hm[2]), Number(hm[3] ?? 0), 0);
+    return d.getTime() > now ? d.getTime() - 86_400_000 : d.getTime();
+  }
+  const t = Date.parse(s);
+  if (!Number.isFinite(t)) fail(`can't read time "${s}" (use HH:MM, ISO or epoch ms)`);
+  return t;
+}
+
+const clockTime = (t: number) => new Date(t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
 function actualText(r: Receipt, a: Actual): string {
   const del = a.delegatedWait ? `, ${fmt(a.delegatedWait)} delegated` : "";
@@ -77,7 +102,7 @@ function printReceipts(shown: ReceiptState[], all: ReceiptState[]): void {
     const pad = "  ".repeat(depth) + (depth ? "└ " : "");
     const a = s.closed?.actual;
     console.log(pad + (s.closed
-      ? `${s.receipt.id}  ${s.receipt.scope}: ${s.closed.status}${a ? `, ${actualText(s.receipt, a)} vs est ${fmt(estimateOf(s))}` : ""}${s.closed.status === "paused" ? `  (continue: wallpace resume ${s.receipt.id})` : ""}`
+      ? `${s.receipt.id}  ${s.receipt.scope}: ${s.closed.status}${s.excluded ? ` (excluded: ${s.excluded})` : ""}${a ? `, ${actualText(s.receipt, a)} vs est ${fmt(estimateOf(s))}` : ""}${s.closed.status === "paused" ? `  (continue: wallpace resume ${s.receipt.id})` : ""}`
       : pendingLine(open.get(s.receipt.id)!)));
     const kids = all.filter((c) => c.receipt.parent === s.receipt.id);
     for (const c of kids) if (ids.has(c.receipt.id)) print(c, depth + 1);
@@ -228,6 +253,26 @@ try {
       break;
     }
     case "receipts": {
+      if (historyOf) {
+        const hist = readHistory(cfg, historyOf);
+        if (hist.length === 0) fail(`unknown receipt ${historyOf}`);
+        for (const e of hist) {
+          const what = e.t === "receipt" ? `issued in ${e.sessionId.slice(0, 8)}: "${e.scope}", guess ${fmt(e.unaidedGuess)}, baseline P50 ${e.baseline ? fmt(e.baseline.p50) : "–"}`
+            : e.t === "subtask" ? `sub-task ${e.id} declared: "${e.scope}", guess ${fmt(e.unaidedGuess)}`
+            : e.t === "claim" ? `claimed in ${e.sessionId.slice(0, 8)}`
+            : e.t === "final" ? `final estimate ${fmt(e.finalEstimate)}`
+            : e.t === "extend" ? "merged next chunk"
+            : e.t === "close" ? `closed ${e.status}${e.actual ? `: window ${clockTime(e.actual.start)} → ${clockTime(e.actual.end)}, ${fmt(e.actual.wallEngaged - e.actual.humanInLoop)} task time, ${e.actual.humanPrompts} prompts` : ""}`
+            : e.t === "resume" ? `resumed in ${e.sessionId.slice(0, 8)}, window from ${clockTime(e.at)}`
+            : e.t === "reopen" ? "reopened (close undone)"
+            : e.t === "amend" ? `amended window${e.from !== undefined ? ` from ${clockTime(e.from)}` : ""}${e.to !== undefined ? ` to ${clockTime(e.to)}` : ""}${e.actual ? `: now ${fmt(e.actual.wallEngaged - e.actual.humanInLoop)} task time, ${e.actual.humanPrompts} prompts` : ""}`
+            : e.t === "exclude" ? `excluded from scoring (${e.reason})`
+            : "included in scoring again";
+          const at = e.t === "receipt" ? e.issuedAt : e.at;
+          console.log(`${clockTime(at)}  ${e.id === historyOf ? "" : `${e.id}  `}${what}`);
+        }
+        break;
+      }
       ingest(store, cfg);
       const all = [...readReceipts(cfg).values()];
       // An open family is shown whole, so a closed sub-task still appears under its open parent. Receipts paused
@@ -235,8 +280,65 @@ try {
       const resumable = (s: ReceiptState) => s.closed?.status === "paused" && Date.now() - s.closed.at < 14 * 86_400_000;
       const openRoots = new Set(all.filter((s) => !s.closed || resumable(s)).map((s) => s.receipt.parent ?? s.receipt.id));
       const states = all.filter((s) => showAll || !s.closed || resumable(s) || openRoots.has(s.receipt.parent ?? s.receipt.id) || openRoots.has(s.receipt.id));
-      if (states.length === 0) { console.log(showAll ? "No receipts." : "No pending receipts."); break; }
-      printReceipts(states, all);
+      if (states.length === 0) console.log(showAll ? "No receipts." : "No pending receipts.");
+      else printReceipts(states, all);
+      const sus = suspicious(cfg, all);
+      if (sus.length > 0) {
+        console.log("\nCheck these (measurement looks off):");
+        for (const x of sus) console.log(`  ${x.id}: ${x.problem}. Fix: ${x.fix}`);
+      }
+      break;
+    }
+    case "reopen": {
+      const states = readReceipts(cfg);
+      const st = arg ? states.get(arg) : undefined;
+      if (!st) fail(`unknown receipt ${arg ?? ""}`);
+      if (!st.closed) fail(`${arg} is open already`);
+      appendEvent(cfg, { t: "reopen", id: st.receipt.id, at: Date.now() });
+      console.log(`Reopened ${st.receipt.id} (was ${st.closed.status}): ${st.receipt.scope}. Its window is measured again; close it with wallpace close ${st.receipt.id} done|paused|abandoned.`);
+      break;
+    }
+    case "amend": {
+      ingest(store, cfg);
+      const states = readReceipts(cfg);
+      const st = arg ? states.get(arg) : undefined;
+      if (!st) fail(`unknown receipt ${arg ?? ""}`);
+      if (!st.claimed) fail(`${arg} is not claimed yet: there is no window to amend`);
+      if (!timeOpt.from && !timeOpt.to) fail("usage: wallpace amend <receipt> [--from <time>] [--to <time>]");
+      const now = Date.now();
+      const from = timeOpt.from ? parseTime(timeOpt.from, now) : undefined;
+      // On a closed receipt the end its close froze stays unless --to moves it (the chunk may have run on since).
+      const to = timeOpt.to ? parseTime(timeOpt.to, now) : st.closed?.actual ? st.closed.actual.end : undefined;
+      const start = from ?? st.receipt.issuedAt;
+      if (to !== undefined && to <= start) fail("the window would end before it starts");
+      if (from !== undefined && from > now) fail("--from is in the future");
+      // Earlier (paused) windows are frozen; the current one may not reach back into them.
+      const priorEnd = Math.max(0, ...st.segments.map((a) => a.end));
+      if (from !== undefined && from <= priorEnd) fail(`--from must be after the earlier window, which ended ${clockTime(priorEnd)}`);
+      const next: ReceiptState = { ...st, receipt: { ...st.receipt, issuedAt: start }, windowTo: to ?? st.windowTo };
+      const actual = st.closed ? remeasure(store, cfg, next, [...states.values()].map((s) => (s === st ? next : s)), now) : undefined;
+      appendEvent(cfg, { t: "amend", id: st.receipt.id, at: now, ...(from !== undefined ? { from } : {}), ...(to !== undefined ? { to } : {}), ...(actual !== undefined ? { actual } : {}) });
+      const was = st.closed?.actual;
+      console.log(`Amended ${st.receipt.id}: window ${clockTime(start)} → ${to !== undefined ? clockTime(to) : st.windowTo !== null ? clockTime(st.windowTo) : "end of chunk"}.`);
+      if (st.closed) console.log(`  ${was ? actualText(st.receipt, was) : "nothing measured"}  →  ${actual ? actualText(st.receipt, actual) : "nothing measured"}`);
+      break;
+    }
+    case "exclude": {
+      const states = readReceipts(cfg);
+      const st = arg ? states.get(arg) : undefined;
+      if (!st) fail(`unknown receipt ${arg ?? ""}`);
+      if (!(EXCLUDE_REASONS as readonly string[]).includes(reasonOpt ?? "")) fail(`--reason must be one of ${EXCLUDE_REASONS.join(", ")}`);
+      appendEvent(cfg, { t: "exclude", id: st.receipt.id, at: Date.now(), reason: reasonOpt as ExcludeReason });
+      console.log(`${st.receipt.id} left out of scoring (${reasonOpt}). Undo: wallpace include ${st.receipt.id}`);
+      break;
+    }
+    case "include": {
+      const states = readReceipts(cfg);
+      const st = arg ? states.get(arg) : undefined;
+      if (!st) fail(`unknown receipt ${arg ?? ""}`);
+      if (!st.excluded) fail(`${arg} is not excluded`);
+      appendEvent(cfg, { t: "include", id: st.receipt.id, at: Date.now() });
+      console.log(`${st.receipt.id} is scored again.`);
       break;
     }
     case "resume": {
@@ -319,7 +421,7 @@ try {
       const states = readReceipts(cfg);
       const st = arg ? states.get(arg) : undefined;
       if (!st) fail(`unknown receipt ${arg ?? ""}`);
-      if (st.closed) fail(`${arg} is already closed (${st.closed.status})`);
+      if (st.closed) fail(`${arg} is already closed (${st.closed.status}); to correct it: wallpace reopen ${arg} (undo the close) or wallpace amend ${arg} --from/--to <time>`);
       const choice = ({ d: "done", m: "merge", p: "paused", a: "abandoned" } as Record<string, string>)[arg2 ?? ""] ?? arg2;
       if (choice === "merge") {
         appendEvent(cfg, { t: "extend", id: st.receipt.id, at: Date.now() });
@@ -338,7 +440,9 @@ try {
       const all = [...readReceipts(cfg).values()];
       const top = scoreReceipts(all.filter((s) => !s.receipt.parent), clockFlag);
       const sub = scoreReceipts(all.filter((s) => s.receipt.parent), clockFlag);
-      if (top.n + sub.n === 0) { console.log("No closed (done) receipts yet."); break; }
+      const excl = all.filter((s) => s.excluded && s.closed?.status === "done").length;
+      if (top.n + sub.n === 0) { console.log(`No closed (done) receipts yet${excl ? ` (${excl} excluded)` : ""}.`); break; }
+      if (excl) console.log(`${excl} done receipt${excl > 1 ? "s" : ""} excluded from scoring (wallpace receipts --all shows why).`);
       const f = (x: number) => (Number.isFinite(x) ? `${x.toFixed(2)} (×${Math.exp(x).toFixed(1)})` : "–");
       console.log(`Scored on ${clockFlag ?? "each receipt's own clock"}. Median |log(actual/estimate)|, lower is better.`);
       for (const [label, s, guessLabel] of [["tasks", top, "unaided guess  "], ["sub-tasks", sub, "declared guess "]] as const) {

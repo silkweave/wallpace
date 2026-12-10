@@ -9,7 +9,7 @@ Run when the user asks to calibrate or review wallpace. CLI: `bun "${CLAUDE_SKIL
 
 ## 0. Reconcile receipts
 
-Run `wallpace receipts`. For every receipt marked `[d]one / [m]erge next / [p]aused / [a]bandoned`, ask the user (one question, all receipts) and record each answer with `wallpace close <receipt> done|merge|paused|abandoned`. Then show `wallpace score` (how the unaided guess, the baseline and the final estimate compare with actual time).
+Run `wallpace receipts`. For every receipt marked `[d]one / [m]erge next / [p]aused / [a]bandoned`, ask the user (one question, all receipts) and record each answer with `wallpace close <receipt> done|merge|paused|abandoned`. If the output ends with **Check these**, look at each flagged receipt (`wallpace receipts --history <receipt>`), propose the printed correction to the user (`amend --from/--to`, `reopen`, or `exclude --reason ...`) and apply it only after they agree. Then show `wallpace score` (how the unaided guess, the baseline and the final estimate compare with actual time).
 
 ## 1. Digest
 

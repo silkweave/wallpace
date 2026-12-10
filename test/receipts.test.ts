@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultConfig } from "../src/config.ts";
 import { ingest } from "../src/ingest.ts";
-import { appendEvent, issueContext, provisional, readReceipts, scoreReceipts, type Receipt } from "../src/receipts.ts";
+import { appendEvent, issueContext, provisional, readHistory, readReceipts, remeasure, scoreReceipts, suspicious, type Receipt } from "../src/receipts.ts";
 import { parseRules } from "../src/rules/engine.ts";
 import { Store } from "../src/store/db.ts";
 import { min, sec, T0, Trace } from "./helpers.ts";
@@ -152,5 +152,98 @@ describe("receipts", () => {
     expect(() => appendEvent(cfg, receipt("r-x", 0, { scope: "x".repeat(121) }))).toThrow("one line");
     expect(() => appendEvent(cfg, receipt("r-x", 0, { predictedHumanPrompts: 0 }))).toThrow("predicted human prompts");
     expect(() => appendEvent(cfg, receipt("bad id", 0))).toThrow("id-like");
+  });
+
+  describe("corrections", () => {
+    const closeAt = (id: string, at: number, status: "done" | "paused" = "done") => {
+      const states = readReceipts(cfg);
+      const [p] = provisional(store, cfg, [states.get(id)!], T0 + at, states.values());
+      appendEvent(cfg, { t: "close", id, at: T0 + at, status, actual: p!.actual });
+    };
+
+    test("reopen undoes a close; the window is measured again and can be closed anew", () => {
+      writeSession();
+      appendEvent(cfg, receipt("r-a", min(1)));
+      closeAt("r-a", min(3)); // premature close: frozen while the chunk was still running
+      appendEvent(cfg, { t: "reopen", id: "r-a", at: T0 + min(80) });
+      appendEvent(cfg, { t: "reopen", id: "r-a", at: T0 + min(81) }); // open already: ignored
+      const st = readReceipts(cfg).get("r-a")!;
+      expect(st.closed).toBeNull();
+      const [p] = provisional(store, cfg, [st], T0 + min(80));
+      expect(p!.actual?.end).toBe(T0 + min(10));
+      closeAt("r-a", min(82));
+      expect(readReceipts(cfg).get("r-a")!.closed?.actual?.wallEngaged).toBe(min(9));
+    });
+
+    test("amend --from on a closed receipt re-measures it; estimates stay as issued", () => {
+      writeSession(false);
+      appendEvent(cfg, receipt("r-a", min(6)));
+      appendEvent(cfg, { t: "final", id: "r-a", at: T0 + min(6), finalEstimate: min(8) });
+      closeAt("r-a", min(30));
+      let states = readReceipts(cfg);
+      expect(states.get("r-a")!.closed?.actual?.wallEngaged).toBe(min(4));
+      const st = states.get("r-a")!;
+      const next = { ...st, receipt: { ...st.receipt, issuedAt: T0 + min(1) } };
+      const actual = remeasure(store, cfg, next, [next], T0 + min(40));
+      appendEvent(cfg, { t: "amend", id: "r-a", at: T0 + min(40), from: T0 + min(1), actual });
+      states = readReceipts(cfg);
+      const a = states.get("r-a")!;
+      expect(a.closed?.status).toBe("done");
+      expect(a.closed?.actual).toMatchObject({ start: T0 + min(1), wallEngaged: min(9), humanPrompts: 1 });
+      expect(a.finalEstimate).toBe(min(8));
+      expect(a.receipt.unaidedGuess).toBe(min(20));
+      expect(readHistory(cfg, "r-a").map((e) => e.t)).toEqual(["receipt", "final", "close", "amend"]);
+    });
+
+    test("amend --to cuts an open window; validation rejects bad amends", () => {
+      writeSession(false);
+      appendEvent(cfg, receipt("r-a", min(1)));
+      appendEvent(cfg, { t: "amend", id: "r-a", at: T0 + min(12), to: T0 + min(4) });
+      const st = readReceipts(cfg).get("r-a")!;
+      expect(st.windowTo).toBe(T0 + min(4));
+      const [p] = provisional(store, cfg, [st], T0 + min(12));
+      expect(p!.actual).toMatchObject({ end: T0 + min(4), wallEngaged: min(3) });
+      expect(p!.settled).toBe(true);
+      expect(() => appendEvent(cfg, { t: "amend", id: "r-a", at: 0 })).toThrow("from and/or to");
+      expect(() => appendEvent(cfg, { t: "amend", id: "r-a", at: 0, from: 5, to: 4 })).toThrow("before");
+    });
+
+    test("exclude drops a receipt from scoring with a fixed reason code; include restores it", () => {
+      writeSession();
+      appendEvent(cfg, receipt("r-a", min(1)));
+      closeAt("r-a", min(80));
+      appendEvent(cfg, { t: "exclude", id: "r-a", at: T0 + min(81), reason: "test" });
+      expect(readReceipts(cfg).get("r-a")!.excluded).toBe("test");
+      expect(scoreReceipts(readReceipts(cfg).values()).n).toBe(0);
+      appendEvent(cfg, { t: "include", id: "r-a", at: T0 + min(82) });
+      expect(scoreReceipts(readReceipts(cfg).values()).n).toBe(1);
+      expect(() => appendEvent(cfg, { t: "exclude", id: "r-a", at: 0, reason: "felt wrong" as never })).toThrow("reason must be");
+    });
+
+    test("a second resume doesn't count the first window twice", () => {
+      writeSession(false);
+      writeFileSync(join(cfg.transcripts, "-work-project", "s2.jsonl"), new Trace("s2").prompt(min(100), "continue").say(min(110)).prompt(min(200), "go on").say(min(205)).jsonl());
+      ingest(store, cfg);
+      appendEvent(cfg, receipt("r-a", min(1)));
+      closeAt("r-a", min(30), "paused"); // 9 min
+      appendEvent(cfg, { t: "resume", id: "r-a", at: T0 + min(101), sessionId: "s2" });
+      closeAt("r-a", min(130), "paused"); // + 9 min
+      appendEvent(cfg, { t: "resume", id: "r-a", at: T0 + min(201), sessionId: "s2" });
+      closeAt("r-a", min(230)); // + 4 min
+      expect(readReceipts(cfg).get("r-a")!.closed?.actual?.wallEngaged).toBe(min(22));
+    });
+
+    test("suspicious: a close right after a resume is flagged with the fix", () => {
+      writeSession(false);
+      writeFileSync(join(cfg.transcripts, "-work-project", "s2.jsonl"), new Trace("s2").prompt(min(100), "continue").say(min(110)).jsonl());
+      ingest(store, cfg);
+      appendEvent(cfg, receipt("r-a", min(1)));
+      closeAt("r-a", min(30), "paused");
+      appendEvent(cfg, { t: "resume", id: "r-a", at: T0 + min(110), sessionId: "s2" });
+      closeAt("r-a", min(110) + sec(30));
+      const sus = suspicious(cfg, readReceipts(cfg).values());
+      expect(sus.map((x) => x.problem)).toEqual([expect.stringContaining("resuming")]);
+      expect(sus[0]!.fix).toContain("amend r-a --from");
+    });
   });
 });
