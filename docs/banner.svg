@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="400" viewBox="0 0 1280 400" role="img" aria-labelledby="wp-title wp-desc">
+  <title id="wp-title">wallpace</title>
+  <desc id="wp-desc">Time estimates for coding agents, grounded in how long your own sessions actually took. A timeline drawn to scale: a task measured at 30 minutes sits next to its P50 to P80 baseline, while the agent's unaided guess of 4 hours is 8 times too high.</desc>
+  <defs>
+    <linearGradient id="wp-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#11121C"/>
+      <stop offset="1" stop-color="#0A0B11"/>
+    </linearGradient>
+    <radialGradient id="wp-glow" gradientUnits="userSpaceOnUse" cx="184" cy="296" r="420">
+      <stop offset="0" stop-color="#4514D6" stop-opacity=".24"/>
+      <stop offset="1" stop-color="#4514D6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="wp-fall" gradientUnits="userSpaceOnUse" x1="1139" y1="0" x2="319" y2="0">
+      <stop offset="0" stop-color="#D97757"/>
+      <stop offset=".55" stop-color="#D97757" stop-opacity=".75"/>
+      <stop offset="1" stop-color="#12E7DD"/>
+    </linearGradient>
+    <clipPath id="wp-card"><rect width="1280" height="400" rx="24"/></clipPath>
+  </defs>
+
+  <!-- Card: carries its own dark background, so it reads on light and dark pages -->
+  <g clip-path="url(#wp-card)">
+    <rect width="1280" height="400" fill="url(#wp-bg)"/>
+    <rect width="1280" height="400" fill="url(#wp-glow)"/>
+  </g>
+  <rect x=".5" y=".5" width="1279" height="399" rx="23.5" fill="none" stroke="#fff" stroke-opacity=".09"/>
+
+  <!-- Wordmark "wallpace": Geist SemiBold (SIL OFL 1.1) converted to paths. The second path is the "ll". -->
+  <g transform="translate(446.29 126)">
+    <path fill="#F3F4F8" d="M16.7 0 2 -49.1H14L23.5 -13.3L33.4 -49.1H43.7L53.6 -13.3L63.2 -49.1H75.2L60.4 0H48.3L38.5 -32.9L28.9 0ZM94 1.1Q86.3 1.1 81.6 -2.4Q76.9 -6 76.9 -12.3Q76.9 -18.7 80.9 -22.3Q84.8 -25.8 92.9 -27.4L109.2 -30.6Q109.2 -35.8 106.8 -38.5Q104.4 -41.1 99.8 -41.1Q95.5 -41.1 93 -39.1Q90.6 -37.2 89.7 -33.5L77.8 -34.1Q79.2 -41.8 84.9 -46Q90.6 -50.2 99.8 -50.2Q110.3 -50.2 115.6 -45Q121 -39.7 121 -29.8V-11.9Q121 -10 121.7 -9.3Q122.3 -8.6 123.7 -8.6H125.3V0Q124.7 0.2 123.5 0.3Q122.3 0.4 121 0.4Q118 0.4 115.6 -0.6Q113.2 -1.6 111.9 -4Q110.5 -6.4 110.5 -10.6L111.6 -9.9Q110.8 -6.7 108.4 -4.2Q106 -1.7 102.3 -0.3Q98.6 1.1 94 1.1ZM96.4 -7.5Q100.3 -7.5 103.2 -9Q106.1 -10.5 107.6 -13.3Q109.2 -16.1 109.2 -19.8V-22.6L96.5 -20Q92.6 -19.2 90.9 -17.6Q89.1 -16 89.1 -13.4Q89.1 -10.6 91 -9Q92.9 -7.5 96.4 -7.5ZM181.6 13.8V-49.1H192.9L193.2 -38.7L192 -39.2Q193.9 -44.6 198 -47.4Q202.2 -50.2 207.8 -50.2Q214.8 -50.2 219.4 -46.8Q224.1 -43.3 226.4 -37.5Q228.7 -31.6 228.7 -24.6Q228.7 -17.5 226.4 -11.7Q224 -5.9 219.4 -2.4Q214.7 1.1 207.7 1.1Q204.1 1.1 200.9 -0.2Q197.7 -1.5 195.5 -3.9Q193.2 -6.3 192.3 -9.5L193.4 -10.4V13.8ZM205 -8.4Q210.3 -8.4 213.4 -12.7Q216.5 -17 216.5 -24.6Q216.5 -32.1 213.4 -36.4Q210.3 -40.7 205 -40.7Q201.4 -40.7 198.8 -38.9Q196.2 -37.1 194.8 -33.5Q193.4 -29.9 193.4 -24.6Q193.4 -19.2 194.8 -15.6Q196.2 -12 198.8 -10.2Q201.4 -8.4 205 -8.4ZM251.4 1.1Q243.7 1.1 239 -2.4Q234.3 -6 234.3 -12.3Q234.3 -18.7 238.3 -22.3Q242.3 -25.8 250.3 -27.4L266.6 -30.6Q266.6 -35.8 264.2 -38.5Q261.8 -41.1 257.2 -41.1Q252.9 -41.1 250.4 -39.1Q248 -37.2 247.1 -33.5L235.2 -34.1Q236.6 -41.8 242.3 -46Q248 -50.2 257.2 -50.2Q267.7 -50.2 273 -45Q278.4 -39.7 278.4 -29.8V-11.9Q278.4 -10 279.1 -9.3Q279.8 -8.6 281.1 -8.6H282.7V0Q282.1 0.2 280.9 0.3Q279.7 0.4 278.4 0.4Q275.4 0.4 273 -0.6Q270.6 -1.6 269.3 -4Q268 -6.4 268 -10.6L269 -9.9Q268.2 -6.7 265.8 -4.2Q263.4 -1.7 259.7 -0.3Q256 1.1 251.4 1.1ZM253.8 -7.5Q257.7 -7.5 260.6 -9Q263.5 -10.5 265.1 -13.3Q266.6 -16.1 266.6 -19.8V-22.6L253.9 -20Q250 -19.2 248.3 -17.6Q246.5 -16 246.5 -13.4Q246.5 -10.6 248.4 -9Q250.3 -7.5 253.8 -7.5ZM309.7 1.1Q302.4 1.1 297 -2.1Q291.6 -5.2 288.6 -11Q285.6 -16.8 285.6 -24.6Q285.6 -32.3 288.6 -38.1Q291.6 -43.8 297 -47Q302.4 -50.2 309.7 -50.2Q316 -50.2 320.9 -48Q325.8 -45.8 328.9 -41.7Q331.9 -37.6 332.7 -31.7L320.5 -31.1Q319.8 -35.8 316.9 -38.2Q314 -40.7 309.7 -40.7Q304.1 -40.7 300.9 -36.4Q297.8 -32.1 297.8 -24.6Q297.8 -16.9 300.9 -12.7Q304.1 -8.4 309.7 -8.4Q314.1 -8.4 317 -10.9Q319.9 -13.5 320.5 -18.7L332.7 -18.1Q332 -12.2 328.9 -7.9Q325.9 -3.6 321 -1.3Q316.1 1.1 309.7 1.1ZM360.7 1.1Q353.4 1.1 348 -2.1Q342.6 -5.2 339.6 -11Q336.6 -16.8 336.6 -24.6Q336.6 -32.3 339.6 -38.1Q342.6 -43.8 347.9 -47Q353.2 -50.2 360.5 -50.2Q367.5 -50.2 372.7 -47.1Q378 -44 380.9 -38.1Q383.8 -32.2 383.8 -23.9V-21.3H348.9Q349.2 -14.8 352.4 -11.6Q355.6 -8.3 360.8 -8.3Q364.8 -8.3 367.4 -10.1Q370 -11.8 371 -15.1L383.1 -14.3Q381.1 -7.2 375.1 -3Q369.2 1.1 360.7 1.1ZM348.9 -29.2H371.6Q371.2 -35.2 368.2 -38.1Q365.2 -41 360.5 -41Q355.7 -41 352.7 -37.9Q349.6 -34.9 348.9 -29.2Z"/>
+    <path fill="#F3F4F8" d="M142.6 0Q137.2 0 134 -2.8Q130.9 -5.5 130.9 -11.6V-65.3H142.6V-12.8Q142.6 -10.9 143.6 -10Q144.5 -9.1 146.3 -9.1H149.9V0ZM167.7 0Q162.3 0 159.1 -2.8Q155.9 -5.5 155.9 -11.6V-65.3H167.7V-12.8Q167.7 -10.9 168.6 -10Q169.6 -9.1 171.3 -9.1H174.9V0Z"/>
+  </g>
+
+  <!-- Tagline -->
+  <text x="640" y="182" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="22" fill="#8E92A4"><tspan fill="#D5D7E0">Time estimates for coding agents,</tspan> grounded in how long your own sessions actually took.</text>
+
+  <!-- Time ruler, 4.4 px per minute: a tick every 5 min, a mark every hour -->
+  <g stroke="#fff" fill="none">
+    <path d="M95.25 310H1184" stroke-opacity=".14"/>
+    <path d="M95.5 313H1184" stroke-width="6" stroke-dasharray="1 21" stroke-opacity=".22"/>
+    <path d="M95.25 315.5H1184" stroke-width="11" stroke-dasharray="1.5 262.5" stroke-opacity=".6"/>
+  </g>
+  <g font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="16" fill="#8E92A4" text-anchor="middle"><text x="96" y="342">0</text><text x="360" y="342">1h</text><text x="624" y="342">2h</text><text x="888" y="342">3h</text><text x="1152" y="342">4h</text></g>
+
+  <!-- Baseline: P50 tick, band up to P80 -->
+  <rect x="239" y="256" width="66" height="40" fill="#0192A6" fill-opacity=".4"/>
+  <path d="M239 252v48M305 252v48" stroke="#0192A6" stroke-width="2"/>
+
+  <!-- Measured, 30 min: stretches of agent work (cyan) and waits on tests and CI (teal) -->
+  <g fill="#12E7DD"><rect x="96" y="264" width="44.2" height="24" rx="3"/><rect x="159.8" y="264" width="35.4" height="24" rx="3"/><rect x="206" y="264" width="22" height="24" rx="3"/></g>
+  <g fill="#0192A6"><rect x="142.2" y="264" width="15.6" height="24" rx="3"/><rect x="197.2" y="264" width="6.8" height="24" rx="3"/></g>
+
+  <!-- The agent's unaided guess at 4 h, and how far it falls -->
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M1139 276H724M556 276H328" stroke="url(#wp-fall)" stroke-width="2" stroke-dasharray=".1 6.9"/>
+    <path d="M326 270.5L319 276l7 5.5" stroke="#12E7DD" stroke-width="1.5"/>
+    <path d="M1152 288V307" stroke="#D97757" stroke-opacity=".55" stroke-width="1.5" stroke-dasharray=".1 4.9"/>
+    <circle cx="1152" cy="276" r="6.5" stroke="#D97757" stroke-width="2"/>
+  </g>
+
+  <!-- Labels -->
+  <g font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="17">
+    <text x="96" y="245" fill="#12E7DD">measured</text>
+    <g fill="#8E92A4" text-anchor="middle">
+      <text x="239" y="245">P50</text>
+      <text x="305" y="245">P80</text>
+    </g>
+    <g fill="#D97757" text-anchor="middle">
+      <text x="1152" y="245">agent&#8217;s guess</text>
+      <text x="640" y="282.5" font-size="18"><tspan font-weight="700" font-size="20">8&#215;</tspan> too high</text>
+    </g>
+  </g>
+</svg>

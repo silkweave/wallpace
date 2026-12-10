@@ -1,7 +1,6 @@
-<h1 align="center">wallpace</h1>
+<h1 align="center"><img src="docs/banner.svg" alt="wallpace: time estimates for coding agents, grounded in how long your own sessions actually took"></h1>
 
 <p align="center">
-  <b>Time estimates for coding agents, grounded in how long your own sessions actually took.</b><br>
   The agent states its guess, wallpace answers with your history, and the transcript measures the real time.
 </p>
 
