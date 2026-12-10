@@ -1,10 +1,36 @@
 {
   "name": "wallpace",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.4.6",
+  "description": "Evidence-based time estimates for coding agents, grounded in your own session history",
+  "keywords": [
+    "claude-code",
+    "plugin",
+    "agents",
+    "estimation",
+    "time-tracking",
+    "forecasting"
+  ],
+  "license": "MIT",
+  "author": "Tobias Strebitzer",
+  "homepage": "https://github.com/silkweave/wallpace#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/silkweave/wallpace.git"
+  },
   "type": "module",
   "bin": {
-    "wallpace": "src/cli.ts"
+    "wallpace": "bin/wallpace.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "rules",
+    "skills",
+    ".claude-plugin"
+  ],
+  "engines": {
+    "node": ">=18",
+    "bun": ">=1.3"
   },
   "scripts": {
     "check": "tsc --noEmit",

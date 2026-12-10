@@ -1,0 +1,9 @@
+{
+  "allow": [
+    { "path": "src/**", "pack": true, "reason": "no build step: Bun runs the TypeScript sources directly (bin/wallpace.mjs launches src/cli.ts)" },
+    { "path": "rules/**", "pack": true, "reason": "shipped default classification rules, read at runtime" },
+    { "path": "skills/**", "pack": true, "reason": "Claude Code plugin skills, installed from the package/repo" },
+    { "path": "bin/**", "pack": true, "reason": "npm entry point (Node launcher)" },
+    { "path": ".claude-plugin/**", "pack": true, "reason": "Claude Code plugin manifest" }
+  ]
+}

@@ -1,3 +1,4 @@
 # wallpace documentation
 
-Public-facing documentation lives here. Nothing to document yet; the project is in research.
+User documentation is in the [README](../README.md). The agent-facing instructions are the skills in
+[`skills/`](../skills).

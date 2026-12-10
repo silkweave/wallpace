@@ -21,6 +21,7 @@ const fmt = (ms: number) => {
 
 function usage(): never {
   console.error(`usage: wallpace <command>
+  setup [--yes] | doctor         install the agent plugin and build your baseline | check without changing anything
   ingest | chunks [n] | classify | baseline | backtest [--min <sec>]   (all: [--clock task_time|wall_engaged])
   estimate --scope "<one line>" --guess <min> --size S|M|L --prompts <n> [--kind <kind>] [--session <id>] [--start]
                                  planned by default: no clock until \`start\` at the go; --start: the user already
@@ -201,6 +202,14 @@ function printReceipts(shown: ReceiptState[], all: ReceiptState[]): void {
     }
   };
   for (const s of shown) if (!s.receipt.parent || !ids.has(s.receipt.parent)) print(s, 0);
+}
+if (cmd === "setup" || cmd === "doctor") {
+  const { setup } = await import("./setup.ts");
+  process.exit(await setup(argv.slice(1), cmd));
+}
+if (cmd === "--version" || cmd === "-v") {
+  console.log((await import("../package.json")).version);
+  process.exit(0);
 }
 const cfg = defaultConfig();
 const store = new Store(cfg.home);
