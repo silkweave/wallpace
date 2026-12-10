@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="100 100 824 824" role="img" aria-label="wallpace">
+  <!-- wallpace: Dial: measured arc, estimate runs on Wordmark: Geist (SIL OFL 1.1) as paths. -->
+  
+  <rect x="100" y="100" width="824" height="824" rx="184" fill="#0E0F18"/><g transform="translate(512 512) scale(1.17) translate(-512 -512)"><circle cx="512" cy="512" r="236" fill="none" stroke="#fff" stroke-opacity=".1" stroke-width="64"/><path d="M736.4 584.9A236 236 0 1 1 380 316.3" fill="none" stroke="#D97757" stroke-width="30" stroke-linecap="round"/><circle cx="380" cy="316.3" r="34" fill="#D97757"/><path d="M512 276A236 236 0 0 1 736.4 584.9" fill="none" stroke="#12E7DD" stroke-width="72" stroke-linecap="round"/><path d="M512 512L633.7 551.6" stroke="#F3F4F8" stroke-width="34" stroke-linecap="round"/><circle cx="512" cy="512" r="38" fill="#F3F4F8"/></g>
+</svg>
