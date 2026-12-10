@@ -184,16 +184,7 @@ export function readReceipts(cfg: Pick<Config, "home">): Map<string, ReceiptStat
     // Corrections apply whether the receipt is open or closed.
     if (e.t === "exclude") { st.excluded = e.reason; continue; }
     if (e.t === "include") { st.excluded = null; continue; }
-    if (e.t === "final") {
-    if (!(e.finalEstimate > 0)) throw new Error("final estimate must be > 0");
-    if (e.basis !== undefined && !["p50", "p80", "guess"].includes(e.basis)) throw new Error("unknown final basis");
-    for (const a of e.adjustments ?? []) {
-      const dir = (ADJUSTMENTS as Record<string, number>)[a.code];
-      if (dir === undefined) throw new Error(`unknown adjustment ${a.code}`);
-      if (!Number.isFinite(a.ms) || Math.sign(a.ms) !== dir) throw new Error(`adjustment ${a.code} must be ${dir > 0 ? "+" : "-"}minutes`);
-    }
-  }
-  if (e.t === "amend") {
+    if (e.t === "amend") {
       if (!st.claimed) continue;
       if (e.from !== undefined) st.receipt = { ...st.receipt, issuedAt: e.from };
       if (e.to !== undefined) st.windowTo = e.to;
@@ -401,7 +392,7 @@ export function trackRecord(states: Iterable<ReceiptState>, model: string | null
   const rows = own.length >= MIN_OWN_RECORD ? own : done;
   const act = (s: ReceiptState) => clockValue(s.receipt.clock, s.closed!.actual!);
   const logs = rows.map((s) => Math.log(s.receipt.unaidedGuess / act(s))).sort((a, b) => a - b);
-  const moved = rows.filter((s) => s.receipt.baseline && s.finalEstimate && s.finalEstimate !== s.receipt.baseline.p50);
+  const moved = rows.filter((s) => s.receipt.baseline && s.finalEstimate && Math.abs(s.finalEstimate - s.receipt.baseline.p50) >= 60_000); // typed finals were whole minutes
   const err = (est: number, s: ReceiptState) => Math.abs(Math.log(act(s) / est));
   return {
     n: rows.length, model: own.length >= MIN_OWN_RECORD ? model : null,
