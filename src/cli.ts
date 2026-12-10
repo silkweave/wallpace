@@ -162,7 +162,8 @@ function trackLine(states: Iterable<ReceiptState>, model: string | null, c?: Clo
 
 function actualText(r: Receipt, a: Actual): string {
   const del = a.delegatedWait ? `, ${fmt(a.delegatedWait)} delegated` : "";
-  return `${fmt(clockValue(r.clock, a))} ${clockName(r.clock)} (${fmt(a.agentWork)} agent, ${fmt(a.externalWait)} wait${del}, ${fmt(a.unobserved)} other${r.clock === "task_time" ? `; +${fmt(a.humanInLoop)} human` : `, ${fmt(a.humanInLoop)} human`}), ${a.humanPrompts} prompts`;
+  const peer = a.peerWait ? fmt(a.peerWait) : "";
+  return `${fmt(clockValue(r.clock, a))} ${clockName(r.clock)} (${fmt(a.agentWork)} agent, ${fmt(a.externalWait)} wait${del}, ${fmt(a.unobserved)} other${r.clock === "task_time" ? `; +${fmt(a.humanInLoop)} human${peer ? `, +${peer} peer` : ""}` : `, ${fmt(a.humanInLoop)} human${peer ? `, ${peer} peer` : ""}`}), ${a.humanPrompts} prompts`;
 }
 
 const estimateOf = (st: ReceiptState) => st.finalEstimate ?? st.receipt.baseline?.p50 ?? st.receipt.unaidedGuess;
@@ -215,7 +216,7 @@ try {
       const rows = store.db.query<any, [number]>("SELECT * FROM chunks ORDER BY start DESC LIMIT ?").all(n);
       for (const c of rows.reverse()) {
         const when = new Date(c.start).toISOString().slice(0, 16).replace("T", " ");
-        console.log(`${when}  ${fmt(c.wall_engaged - c.human_in_loop).padStart(5)} task = agent ${fmt(c.agent_work)}, wait ${fmt(c.external_wait)}, unobs ${fmt(c.unobserved)}; +human ${fmt(c.human_in_loop)}  turns ${c.turns}  par ${c.parallelism.toFixed(2)}  conc ${c.concurrent_sessions}  ${c.session_id.slice(0, 8)}#${c.idx}`);
+        console.log(`${when}  ${fmt(clockValue("task_time", { wallEngaged: c.wall_engaged, humanInLoop: c.human_in_loop, peerWait: c.peer_wait })).padStart(5)} task = agent ${fmt(c.agent_work)}, wait ${fmt(c.external_wait)}, unobs ${fmt(c.unobserved)}; +human ${fmt(c.human_in_loop)}${c.peer_wait ? `, +peer ${fmt(c.peer_wait)}` : ""}  turns ${c.turns}  par ${c.parallelism.toFixed(2)}  conc ${c.concurrent_sessions}  ${c.session_id.slice(0, 8)}#${c.idx}`);
       }
       break;
     }
@@ -365,14 +366,14 @@ try {
             : e.t === "subtask" ? `sub-task ${e.id} declared: "${e.scope}", guess ${fmt(e.unaidedGuess)}${e.finalEstimate ? `, estimate ${fmt(e.finalEstimate)}` : ""}${e.after ? `, after ${e.after}` : ""}`
             : e.t === "claim" ? `claimed in ${e.sessionId.slice(0, 8)}${e.windowFrom !== undefined && e.windowFrom < e.at ? `, window from ${clockTime(e.windowFrom)}` : ""}`
             : e.t === "final" ? `${e.replan ? "replan (not scored)" : "forecast issued"} ${fmt(e.finalEstimate)}${e.basis ? ` (${e.basis}${(e.adjustments ?? []).map((a) => ` ${a.ms > 0 ? "+" : "-"}${fmt(Math.abs(a.ms))} ${a.code}`).join("")})` : " (typed)"}`
-            : e.t === "remeasure" ? `re-measured after a sub-task changed${e.actual ? `: now ${fmt(e.actual.wallEngaged - e.actual.humanInLoop)} task time` : ""}`
+            : e.t === "remeasure" ? `re-measured after a sub-task changed${e.actual ? `: now ${fmt(clockValue("task_time", e.actual))} task time` : ""}`
             : e.t === "extend" ? "merged next chunk"
-            : e.t === "close" ? `closed ${e.status}${e.actual ? `: window ${clockTime(e.actual.start)} → ${clockTime(e.actual.end)}, ${fmt(e.actual.wallEngaged - e.actual.humanInLoop)} task time, ${e.actual.humanPrompts} prompts` : ""}`
+            : e.t === "close" ? `closed ${e.status}${e.actual ? `: window ${clockTime(e.actual.start)} → ${clockTime(e.actual.end)}, ${fmt(clockValue("task_time", e.actual))} task time, ${e.actual.humanPrompts} prompts` : ""}`
             : e.t === "resume" ? `resumed in ${e.sessionId.slice(0, 8)}, window from ${clockTime(e.at)}`
             : e.t === "reopen" ? "reopened (close undone)"
             : e.t === "start" ? `started in ${e.sessionId.slice(0, 8)}, window from ${clockTime(e.windowFrom ?? e.at)}`
             : e.t === "delete" ? "deleted (created by mistake)"
-            : e.t === "amend" ? `amended window${e.from !== undefined ? ` from ${clockTime(e.from)}` : ""}${e.to !== undefined ? ` to ${clockTime(e.to)}` : ""}${e.actual ? `: now ${fmt(e.actual.wallEngaged - e.actual.humanInLoop)} task time, ${e.actual.humanPrompts} prompts` : ""}`
+            : e.t === "amend" ? `amended window${e.from !== undefined ? ` from ${clockTime(e.from)}` : ""}${e.to !== undefined ? ` to ${clockTime(e.to)}` : ""}${e.actual ? `: now ${fmt(clockValue("task_time", e.actual))} task time, ${e.actual.humanPrompts} prompts` : ""}`
             : e.t === "exclude" ? `excluded from scoring (${e.reason})`
             : "included in scoring again";
           const at = e.t === "receipt" ? e.issuedAt : e.at;

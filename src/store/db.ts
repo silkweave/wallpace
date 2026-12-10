@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { checkRow, SCHEMA, type Table } from "./schema.ts";
 
 /** Bump when the DDL or fact extraction changes; the index is derived data and gets rebuilt. */
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 const DDL = `
 CREATE TABLE IF NOT EXISTS files (file_id INTEGER PRIMARY KEY, path_hash TEXT NOT NULL UNIQUE, dev INTEGER, ino INTEGER,
@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS messages (file_id INTEGER, session_id TEXT, agent_id 
   UNIQUE (session_id, message_id));
 CREATE TABLE IF NOT EXISTS costs (session_id TEXT PRIMARY KEY, total_duration_ms INTEGER, models TEXT);
 CREATE TABLE IF NOT EXISTS chunks (session_id TEXT, idx INTEGER, start INTEGER, end INTEGER, project_hash TEXT, branch_hash TEXT,
-  wall_engaged INTEGER, agent_work INTEGER, external_wait INTEGER, human_in_loop INTEGER, unobserved INTEGER,
+  wall_engaged INTEGER, agent_work INTEGER, external_wait INTEGER, human_in_loop INTEGER, peer_wait INTEGER, unobserved INTEGER,
   agent_summed INTEGER, parallelism REAL, turns INTEGER, human_prompts INTEGER, subagents INTEGER,
   steps TEXT, step_time TEXT, tokens TEXT, concurrent_sessions INTEGER, concurrency_avg REAL,
   kind TEXT, size TEXT, features TEXT, model TEXT, PRIMARY KEY (session_id, idx));

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { markConcurrency } from "../src/clocks/chunks.ts";
-import { chunksOf, clocks, min, sec, Trace } from "./helpers.ts";
+import { clockValue } from "../src/baseline.ts";
+import { markConcurrency, measureWindow } from "../src/clocks/chunks.ts";
+import { cfg, chunksOf, clocks, min, sec, session, T0, Trace } from "./helpers.ts";
 
 const h = (n: number) => n * 3_600_000;
 
@@ -117,9 +118,21 @@ describe("clocks", () => {
     expect(clocks(chunksOf(t)[0]!)).toEqual({ wall: 210, agent: 20, wait: 0, human: 0, unobserved: 190 });
   });
 
-  test("gap before a peer message is not human time", () => {
+  test("gap before a peer message is peer wait: neither human time nor task time", () => {
     const t = new Trace().prompt(0).say(sec(10)).prompt(sec(70), "<peer msg>", { origin: { kind: "peer" }, isMeta: true }).say(sec(80));
-    expect(clocks(chunksOf(t)[0]!)).toEqual({ wall: 80, agent: 20, wait: 0, human: 0, unobserved: 60 });
+    const [c] = chunksOf(t);
+    expect(clocks(c!)).toEqual({ wall: 80, agent: 20, wait: 0, human: 0, unobserved: 0 });
+    expect(c!.peerWait).toBe(sec(60));
+    expect(clockValue("task_time", c!)).toBe(sec(20));
+    expect(clockValue("wall_engaged", c!)).toBe(sec(80));
+  });
+
+  test("a peer gap covered by a sub-task window is delegated wait, not peer wait", () => {
+    const t = new Trace().prompt(0).say(sec(10)).prompt(sec(70), "<peer msg>", { origin: { kind: "peer" }, isMeta: true }).say(sec(80));
+    const w = measureWindow(session(t), cfg, T0, T0 + sec(80), [[T0 + sec(20), T0 + sec(60)]])!;
+    expect(w.delegatedWait).toBe(sec(40));
+    expect(w.peerWait).toBe(sec(20)); // 10-20 and 60-70: the parts no sub-task window covers
+    expect(clockValue("task_time", w)).toBe(sec(60));
   });
 
   test("branch change at a prompt starts a new chunk", () => {

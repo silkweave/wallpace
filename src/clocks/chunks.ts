@@ -25,6 +25,8 @@ export interface Chunk {
   agentWork: number;
   externalWait: number;
   humanInLoop: number;
+  /** Gaps ending in a peer prompt (another agent's message): this session waited on someone else, not on the user. */
+  peerWait: number;
   unobserved: number;
   /** Sum of every agent's active time (main + sub-agents) without overlap removal. */
   agentSummed: number;
@@ -165,12 +167,16 @@ function analyzeSession(data: SessionData, cfg: ClockConfig): Analysis | null {
   // the union keeps it, so time is not lost when an old sub-agent transcript is missing).
   const foregroundAgent = normalize(steps.filter((s) => s.step.category === "agent" && !s.background).map((s): Interval => [s.start, s.end]));
   const mainOwn = subtract(mainActive, foregroundAgent);
-  // Gaps that end in a human prompt are the person's time; gaps before notifications are not.
-  const humanGaps: Interval[] = [];
+  // Gaps that end in a human prompt are the person's time; gaps ending in a peer prompt are waits on another
+  // agent; gaps before notifications are neither.
+  const humanGaps: Interval[] = [], peerGaps: Interval[] = [];
   for (let i = 1; i < turns.length; i++) {
     const prev = turns[i - 1]!, next = turns[i]!;
-    if (next.origin === "human" && next.start - prev.end <= cap) humanGaps.push([prev.end, next.start]);
+    if (next.start - prev.end > cap) continue;
+    if (next.origin === "human") humanGaps.push([prev.end, next.start]);
+    else if (next.origin === "peer") peerGaps.push([prev.end, next.start]);
   }
+  const peerGapSet = normalize(peerGaps);
 
   // Engaged time: every stream's activity bridged over gaps ≤ cap, plus counted steps of any length.
   const engaged = union(
@@ -215,8 +221,10 @@ function analyzeSession(data: SessionData, cfg: ClockConfig): Analysis | null {
     // Delegated work outranks the user's gaps: the task was progressing elsewhere while this session waited.
     const del = subtract(within(delegated), union(ext, agentA));
     const human = subtract(within(union(humanStepSet, humanGaps)), union(ext, agentA, del));
+    // A wait on a peer that no sub-task window covers: excluded from task time like the user's time.
+    const peer = subtract(within(peerGapSet), union(ext, agentA, del, human));
     const wall = total(span);
-    const externalWait = total(ext), agentWork = total(agentA), humanInLoop = total(human), delegatedWait = total(del);
+    const externalWait = total(ext), agentWork = total(agentA), humanInLoop = total(human), delegatedWait = total(del), peerWait = total(peer);
     let agentSummed = total(within(mainOwn));
     let subagents = 0;
     for (const set of subActive.values()) {
@@ -244,8 +252,8 @@ function analyzeSession(data: SessionData, cfg: ClockConfig): Analysis | null {
       sessionId: data.sessionId, index: 0, start: s, end: e,
       projectHash: prompts[0]?.projectHash ?? firstPrompt?.projectHash ?? null,
       branchHash: prompts[0]?.branchHash ?? firstPrompt?.branchHash ?? null,
-      wallEngaged: wall, agentWork, externalWait, humanInLoop,
-      unobserved: Math.max(0, wall - externalWait - agentWork - humanInLoop - delegatedWait),
+      wallEngaged: wall, agentWork, externalWait, humanInLoop, peerWait,
+      unobserved: Math.max(0, wall - externalWait - agentWork - humanInLoop - peerWait - delegatedWait),
       agentSummed,
       parallelism: agentUnion > 0 ? agentSummed / agentUnion : 0,
       turns: prompts.length,

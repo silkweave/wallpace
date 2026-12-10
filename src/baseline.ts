@@ -49,16 +49,16 @@ export interface Baseline {
 export interface Estimate { p50: number; p80: number; n: number; key: string; path: string[] }
 
 /**
- * What an estimate is measured in. `task_time` (default) is engaged wall time minus `human_in_loop`: agent
- * work, external waits (tests, CI, deploys) and unattributed gaps, without the user's reading, approving and
- * replying. `wall_engaged` keeps the user's short gaps in. Idle gaps over the cap are excluded from both.
+ * What an estimate is measured in. `task_time` (default) is engaged wall time minus `human_in_loop` and
+ * `peer_wait`: agent work, external waits (tests, CI, deploys), delegated waits and unattributed gaps, without
+ * the user's reading, approving and replying or waits on other agents' messages. `wall_engaged` keeps both in. Idle gaps over the cap are excluded from both.
  */
 export type Clock = "task_time" | "wall_engaged";
 export const CLOCKS: readonly Clock[] = ["task_time", "wall_engaged"];
 export const DEFAULT_CLOCK: Clock = "task_time";
 
-export function clockValue(clock: Clock, m: { wallEngaged: number; humanInLoop: number }): number {
-  return clock === "task_time" ? Math.max(0, m.wallEngaged - m.humanInLoop) : m.wallEngaged;
+export function clockValue(clock: Clock, m: { wallEngaged: number; humanInLoop: number; peerWait?: number }): number {
+  return clock === "task_time" ? Math.max(0, m.wallEngaged - m.humanInLoop - (m.peerWait ?? 0)) : m.wallEngaged;
 }
 
 /** Minimum target-clock time for a chunk to count as a task (drops lone prompts and one-shot replies). */
@@ -77,7 +77,7 @@ export const keyOf = (dims: readonly Dim[], u: Partial<Pick<Unit, Dim>>): string
 
 export function loadUnits(store: Store, opts: { clock?: Clock; minMs?: number } = {}): { units: Unit[]; skipped: { unlabelled: number; short: number } } {
   const clock = opts.clock ?? DEFAULT_CLOCK, minMs = opts.minMs ?? MIN_UNIT_MS;
-  const rows = store.db.query<any, []>("SELECT session_id, idx, start, end, wall_engaged, human_in_loop, kind, size, model, turns, human_prompts, project_hash FROM chunks ORDER BY start").all();
+  const rows = store.db.query<any, []>("SELECT session_id, idx, start, end, wall_engaged, human_in_loop, peer_wait, kind, size, model, turns, human_prompts, project_hash FROM chunks ORDER BY start").all();
   const units: Unit[] = [];
   const skipped = { unlabelled: 0, short: 0 };
   const opened = new Set<string>();
@@ -86,7 +86,7 @@ export function loadUnits(store: Store, opts: { clock?: Clock; minMs?: number } 
     // Opener is decided before the outcome filter: the first task chunk of a session, whatever its length.
     const opener = opened.has(r.session_id) ? "later" : "first";
     opened.add(r.session_id);
-    const actual = clockValue(clock, { wallEngaged: r.wall_engaged, humanInLoop: r.human_in_loop });
+    const actual = clockValue(clock, { wallEngaged: r.wall_engaged, humanInLoop: r.human_in_loop, peerWait: r.peer_wait });
     if (actual < minMs) { skipped.short++; continue; }
     const kgroup = r.kind === "chore" || r.kind === "unclassified" ? r.kind : "work";
     units.push({ sessionId: r.session_id, start: r.start, end: r.end, actual, kind: r.kind, size: r.size, model: r.model ?? "unknown", turns: r.turns, humanPrompts: r.human_prompts, kgroup, project: r.project_hash ?? "none", opener });

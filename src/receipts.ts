@@ -59,6 +59,8 @@ export interface Actual {
   wallEngaged: number; agentWork: number; externalWait: number; humanInLoop: number; unobserved: number;
   /** Time waiting on sub-tasks while this session had nothing of its own running (part of task time). */
   delegatedWait?: number;
+  /** Gaps ending in a peer prompt that no sub-task window covers (not task time); absent on older receipts. */
+  peerWait?: number;
   /** Agent time summed over this session's streams (in-session sub-agents counted separately). */
   agentSummed?: number;
   humanPrompts: number; turns: number;
@@ -400,12 +402,12 @@ export function combineActuals(parts: (Actual | null)[]): Actual | null {
   const xs = parts.filter((a): a is Actual => a !== null);
   if (xs.length <= 1) return xs[0] ?? null;
   const sum = (k: "wallEngaged" | "agentWork" | "externalWait" | "humanInLoop" | "unobserved" | "humanPrompts" | "turns") => xs.reduce((n, a) => n + a[k], 0);
-  const opt = (k: "delegatedWait" | "agentSummed") => xs.reduce((n, a) => n + (a[k] ?? 0), 0);
-  const del = opt("delegatedWait"), summed = opt("agentSummed");
+  const opt = (k: "delegatedWait" | "peerWait" | "agentSummed") => xs.reduce((n, a) => n + (a[k] ?? 0), 0);
+  const del = opt("delegatedWait"), peer = opt("peerWait"), summed = opt("agentSummed");
   return {
     start: Math.min(...xs.map((a) => a.start)), end: Math.max(...xs.map((a) => a.end)),
     wallEngaged: sum("wallEngaged"), agentWork: sum("agentWork"), externalWait: sum("externalWait"), humanInLoop: sum("humanInLoop"), unobserved: sum("unobserved"),
-    ...(del > 0 ? { delegatedWait: del } : {}), ...(summed > 0 ? { agentSummed: summed } : {}),
+    ...(del > 0 ? { delegatedWait: del } : {}), ...(peer > 0 ? { peerWait: peer } : {}), ...(summed > 0 ? { agentSummed: summed } : {}),
     humanPrompts: sum("humanPrompts"), turns: sum("turns"),
     windows: xs.flatMap(windowsOf),
   };
@@ -468,6 +470,7 @@ export function provisional(store: Store, cfg: Config, states: Iterable<ReceiptS
       start, end,
       wallEngaged: m.wallEngaged, agentWork: m.agentWork, externalWait: m.externalWait, humanInLoop: m.humanInLoop, unobserved: m.unobserved,
       ...(m.delegatedWait > 0 ? { delegatedWait: m.delegatedWait } : {}),
+      ...(m.peerWait > 0 ? { peerWait: m.peerWait } : {}),
       ...(m.agentSummed > 0 ? { agentSummed: m.agentSummed } : {}),
       humanPrompts: m.humanPrompts, turns: m.turns,
       windows: [{ sessionId: r.sessionId, start, end }],
@@ -525,7 +528,7 @@ export function suspicious(store: Store, cfg: Config, states: Iterable<ReceiptSt
       // From the prompt that started the task: earlier talk in the stretch isn't this task's work.
       const from = Math.max(chunk.start, taskStart(store, cfg, sessionId, start, boundary));
       const m = from < start ? measureWindow(loadSession(store, sessionId), cfg, from, start - 1) : null;
-      const pre = m ? m.wallEngaged - m.humanInLoop : 0;
+      const pre = m ? clockValue("task_time", m) : 0;
       if (pre >= SUSPECT_PRE_WORK_MS) out.push({ id, problem: `${Math.round(pre / 60_000)} min of work in the same stretch before the window started`, fix: `wallpace amend ${id} --from <when the task started>` });
     }
     const hist = readHistory(cfg, id).filter((e) => e.id === id);

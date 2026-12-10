@@ -4,6 +4,7 @@
  * the same stretch of work before and after it (work the window missed, or reporting after the close).
  * Usage: bun scripts/window-audit.ts <receipt-id>
  */
+import { clockValue } from "../src/baseline.ts";
 import { measureWindow } from "../src/clocks/chunks.ts";
 import { defaultConfig } from "../src/config.ts";
 import { ingest, loadSession } from "../src/ingest.ts";
@@ -25,9 +26,9 @@ const t = (ts: number) => new Date(ts).toLocaleTimeString();
 const taskTime = (sessionId: string, s: number, e: number) => {
   if (e <= s) return null;
   const w = measureWindow(loadSession(store, sessionId), cfg, s, e);
-  return w && { task: w.wallEngaged - w.humanInLoop, human: w.humanInLoop, wait: w.externalWait, prompts: w.humanPrompts, turns: w.turns };
+  return w && { task: clockValue("task_time", w), human: w.humanInLoop, peer: w.peerWait, wait: w.externalWait, prompts: w.humanPrompts, turns: w.turns };
 };
-const fmtSpan = (x: ReturnType<typeof taskTime>) => (x ? `${m(x.task)} task (${m(x.wait)} wait), +${m(x.human)} human, ${x.prompts} human / ${x.turns} prompts` : "–");
+const fmtSpan = (x: ReturnType<typeof taskTime>) => (x ? `${m(x.task)} task (${m(x.wait)} wait), +${m(x.human)} human${x.peer ? `, +${m(x.peer)} peer` : ""}, ${x.prompts} human / ${x.turns} prompts` : "–");
 
 for (const [st, depth] of family(id)) {
   const pad = "  ".repeat(depth);

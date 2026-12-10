@@ -167,7 +167,7 @@ export function loadSession(store: Store, sessionId: string): SessionData {
 function chunkRow(c: Chunk): Record<string, unknown> {
   return {
     session_id: c.sessionId, idx: c.index, start: c.start, end: c.end, project_hash: c.projectHash, branch_hash: c.branchHash,
-    wall_engaged: c.wallEngaged, agent_work: c.agentWork, external_wait: c.externalWait, human_in_loop: c.humanInLoop, unobserved: c.unobserved,
+    wall_engaged: c.wallEngaged, agent_work: c.agentWork, external_wait: c.externalWait, human_in_loop: c.humanInLoop, peer_wait: c.peerWait, unobserved: c.unobserved,
     agent_summed: c.agentSummed, parallelism: c.parallelism, turns: c.turns, human_prompts: c.humanPrompts, subagents: c.subagents,
     steps: c.steps, step_time: c.stepTime, tokens: c.tokens, concurrent_sessions: c.concurrentSessions, concurrency_avg: c.concurrencyAvg,
     kind: c.kind, size: c.size, features: featureMap(c.features), model: c.model,

@@ -38,7 +38,7 @@ export const SCHEMA = {
   costs: { session_id: id, total_duration_ms: int, models: counts },
   chunks: {
     session_id: id, idx: int, start: int, end: int, project_hash: hashN, branch_hash: hashN,
-    wall_engaged: int, agent_work: int, external_wait: int, human_in_loop: int, unobserved: int,
+    wall_engaged: int, agent_work: int, external_wait: int, human_in_loop: int, peer_wait: int, unobserved: int,
     agent_summed: int, parallelism: real, turns: int, human_prompts: int, subagents: int,
     steps: counts, step_time: counts, tokens: counts, concurrent_sessions: int, concurrency_avg: real,
     kind: enN(...KIND_VALUES), size: enN(...SIZES), features: countsN, model: idN,

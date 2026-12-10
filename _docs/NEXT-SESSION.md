@@ -1,10 +1,16 @@
 # Next session
 
-## State (2026-12-10, plugin 0.4.3)
+## State (2026-12-10, plugin 0.4.4)
 - P1-P3 committed, plus resume, corrections, computed finals, and the review fixes (`_docs/reviews/2026-12-10-response.md`). Plan: `_docs/plans/design-v1.md`.
-- Toolchain: Bun 1.4.5 + TypeScript 7.0.2. `bun run check` + `bun test` (100 tests). No lint/format yet.
+- Toolchain: Bun 1.4.5 + TypeScript 7.0.2. `bun run check` + `bun test` (101 tests). No lint/format yet.
 - Real store `~/.wallpace` (index rebuilt with `origins.yaml` peer patterns on 2026-12-10). Indexes all of `~/.claude/projects` (the WorkerDeck default profile).
 - **Plugin is a copy, not read in place:** `~/.claude/plugins/cache/wallpace/wallpace/<version>/`; skills run that copy's `src/cli.ts`. After skill or CLI changes: bump `.claude-plugin/plugin.json`, `claude plugin marketplace update wallpace && claude plugin update wallpace@wallpace`, then new sessions or `/reload-plugins`. `wallpace` on PATH (`bun link`) runs the repo itself: develop risky changes in a worktree while agents are collecting.
+
+## peerWait (2026-12-10, built, 0.4.4)
+- Gaps ending in a peer prompt (structured `origin` peer/coordinator or an `origins.yaml` match) that no sub-task window covers are `peerWait`: excluded from task time like human time; `wall_engaged` keeps them. Delegated > human > peer when spans overlap. Chunks column `peer_wait`, SCHEMA_VERSION 5; `Actual.peerWait` (absent on older closed receipts: they keep their frozen actuals); all task-time maths goes through `clockValue`.
+- Effect on 5,910 chunks: 1,960 have peer wait, 14,069 min (17% of the old task time). Pooled P50 13m → 10m, P80 32m → 27m. Backtest kind+opener+model med|log| 0.77 → 0.74, pin50 0.447 → 0.440, bias −0.08 → −0.17 (history over-predicts more: recency weighting more likely needed).
+- Box run re-audited: BOX-UX's idle stretch after its part is now 15.6m peer, 0.8m task (was 9.2m task).
+- Real index rebuilt at v5. Sessions still on plugin 0.4.3 rebuild it at v4 on their next call (and 0.4.4 back): harmless (~30 s, receipts untouched), gone once agents reload. Tell Box to `/reload-plugins`.
 
 ## Approvals applied (2026-12-10, Toby approved all "needs Toby" items)
 - **0.4.3:** `estimate` is planned by default; `--start` = the user already asked for the work (window from the prompt that started it); `--plan` still accepted, `--plan --start` refused. Skill step 2 updated. Box told (AGENTS.md updated on their side, uses `--start` for solo tasks).
@@ -29,7 +35,7 @@ Steps:
 4. Compare: master elapsed vs its forecast and the planned critical path; each sub-task vs its computed estimate (baseline-based now) and its locked guess; parallelism; the lead/coordination share.
 5. Write `_docs/research/team-trial-2.md` (same shape as team-trial-1) and send Box a short summary for Toby.
 Also check:
-- **Peer gaps now count as task time** (side effect of the `origins.yaml` peer patterns): a gap ending in a peer prompt is no longer "human", so it becomes unobserved task time. Worker chunks waiting on their lead between tasks now inflate baselines (e.g. BOX-UX's stretch after D1 closed: 9.2m task, before 1.0m task + 3.0m human). Likely fix: a separate `peerWait` for gaps ending in a peer prompt that no delegated span covers, excluded from task time like human time. Decide before Gate 2.
+- (Fixed in 0.4.4 by `peerWait`.) **Peer gaps now count as task time** (side effect of the `origins.yaml` peer patterns): a gap ending in a peer prompt is no longer "human", so it becomes unobserved task time. Worker chunks waiting on their lead between tasks now inflate baselines (e.g. BOX-UX's stretch after D1 closed: 9.2m task, before 1.0m task + 3.0m human). Likely fix: a separate `peerWait` for gaps ending in a peer prompt that no delegated span covers, excluded from task time like human time. Decide before Gate 2.
 - Track record so far: moving off the baseline made the estimate worse in 5 of 5; the calibrated guess has 1 receipt.
 
 ## Trial run (2026-12-10): QR pairing in WorkerDeck
@@ -93,7 +99,7 @@ Also check:
 - Toby is preparing a multi-agent task with Box: first real sub-task test.
 
 ## Next
-0. **Build `peerWait`** (agreed with Toby 2026-12-10, next up): gaps ending in a peer prompt that no delegated span covers become their own clock, excluded from task time like human time; rebuild baselines. Then: critical path with serial verify slots (`--after`), `suspicious` tuned to work-before-issue, team-trial-1 leftovers (`parallel` code, lead's final = critical path, baseline-grounded subtask estimates, parallelism in `score`).
+0. (Done 0.4.4: `peerWait`.) Next: critical path with serial verify slots (`--after`), `suspicious` tuned to work-before-issue, team-trial-1 leftovers (`parallel` code, lead's final = critical path, baseline-grounded subtask estimates, parallelism in `score`).
 1. Keep using `/wallpace:estimate` on real tasks (~2 weeks), in new sessions so they get the current skill. Then **Gate 2**: `wallpace score` (each receipt on its own clock) and `wallpace score --clock task_time`.
 2. Watch the bias: if receipts confirm the baseline runs high on task time, do recency weighting.
 3. Optional: one `/wallpace:calibrate` pass and a `wallpace digest` in a real project.
