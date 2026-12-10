@@ -1,10 +1,10 @@
 # Next session
 
-## State (2026-12-10, collection started)
-- P1-P3 committed; on top (2026-12-10): task_time clock, local marketplace, baseline-first + agent-close skill steps, sub-tasks, resume (+ `--from-start`). Plan: `_docs/plans/design-v1.md`.
-- Toolchain: Bun 1.4.5 + TypeScript 7.0.2. `bun run check` + `bun test` (78 tests). No lint/format yet.
-- Real store `~/.wallpace` exists (3,515 files, ~5,800 chunks, 305 MB). Indexes all of `~/.claude/projects`, which is the WorkerDeck default profile (`~/.claude` → `~/.workerdeck/profiles/claude-personal`).
-- Plugin installed in the default profile: `claude plugin marketplace add ~/projects/ai/wallpace` + `claude plugin install wallpace@wallpace`. **Not read in place:** the install is a copy in `~/.claude/plugins/cache/wallpace/wallpace/<version>/`, skills run that copy's `src/cli.ts`. After skill or CLI changes: bump `.claude-plugin/plugin.json` version, `claude plugin marketplace update wallpace && claude plugin update wallpace@wallpace`, then new sessions (or `/reload-plugins`). 0.1.0 (08:45 on 2026-12-10) was stale until 0.2.0. `wallpace` on PATH via `bun link`. `${CLAUDE_SKILL_DIR}` resolves.
+## State (2026-12-10, after the review fixes)
+- P1-P3 committed, plus resume, corrections, computed finals, and the review fixes (`_docs/reviews/2026-12-10-response.md`). Plan: `_docs/plans/design-v1.md`.
+- Toolchain: Bun 1.4.5 + TypeScript 7.0.2. `bun run check` + `bun test` (95 tests). No lint/format yet.
+- Real store `~/.wallpace` (index rebuilt with `origins.yaml` peer patterns on 2026-12-10). Indexes all of `~/.claude/projects` (the WorkerDeck default profile).
+- **Plugin is a copy, not read in place:** `~/.claude/plugins/cache/wallpace/wallpace/<version>/`; skills run that copy's `src/cli.ts`. After skill or CLI changes: bump `.claude-plugin/plugin.json`, `claude plugin marketplace update wallpace && claude plugin update wallpace@wallpace`, then new sessions or `/reload-plugins`. `wallpace` on PATH (`bun link`) runs the repo itself: develop risky changes in a worktree while agents are collecting.
 
 ## Trial run (2026-12-10): QR pairing in WorkerDeck
 - Receipt `r-mxguiqqi-b8wp` (lead session, Opus, issued on `wall_engaged`): actual 54 min wall = 35 agent + 3 wait + 16 human (task time 38 min); 4/4 prompts predicted exactly; one chunk, no merge.
@@ -33,6 +33,12 @@
 - `receipts` ends with "Check these" for closed receipts with < 1 min measured or a close within 2 min of a resume; calibrate skill step 0 proposes the fix, estimate skill step 4 lists the self-corrections. `close` on a closed receipt points to reopen/amend.
 - Fixed on the way: a second resume counted the first window twice (a close freezes the combined actual; resume now replaces segments with it instead of appending). The real store had no double resume.
 - `amend --from` may not reach into an earlier (paused) segment; amending older segments isn't supported.
+
+## Review fixes (2026-12-10, built)
+- All WP-Review/WP-Neon findings addressed, Neon preferred on conflicts; table in `_docs/reviews/2026-12-10-response.md`.
+- Watch: windows now start at the triggering prompt (prompts count the opener); `final` is issued once; `close <parent> done` refuses with open sub-tasks; `estimate` prints measured waits per project.
+- Past receipts keep their recorded actuals (e.g. fomu's 4 "human" prompts were peers); only the baseline was rebuilt.
+- Still open from the reviews: receipt-based baselines with size (Gate 2), M2 status line, Codex/Gemini origin markers, WorkerDeck stamping `origin` (Toby to schedule).
 
 ## Bias guard (2026-12-10, built)
 - Why (Toby): LLMs over-estimate and then split the difference with the baseline (QR: guess 3 h, baseline 23 min, final 2 h).

@@ -10,8 +10,8 @@ import { ID_RE } from "./store/schema.ts";
 
 /**
  * Receipts: an append-only JSONL log of estimate events (`<home>/receipts.jsonl`). A receipt is immutable;
- * later events (final estimate, extend, close) refer to it by id. The scope line is the one piece of
- * agent-written text wallpace stores, capped at SCOPE_MAX chars.
+ * later events (final estimate, extend, close, corrections) refer to it by id. The scope line is the one piece
+ * of agent-written text wallpace stores, capped at SCOPE_MAX chars.
  */
 export const SCOPE_MAX = 120;
 
@@ -21,20 +21,26 @@ export interface Receipt {
   t: "receipt";
   v: 1;
   id: string;
+  /** When the forecast was issued (the CLI call). */
   issuedAt: number;
+  /** Where measurement starts: the prompt that started the task (absent on early receipts: `issuedAt`). */
+  windowFrom?: number;
   sessionId: string;
   scope: string;
   kind: Kind;
   kindSource: "explicit" | "rules";
   /** The agent's own pre-work size judgment. */
   size: Size;
-  /** Whether the chunk the receipt was issued in is the session's first task chunk. */
+  /** Whether the receipt is the session's first task (no earlier task chunk or receipt in the session). */
   opener: "first" | "later";
   model: string | null;
   /** The clock the guess, baseline and final estimate are in. */
   clock: Clock;
   /** Locked before the baseline is shown. ms */
   unaidedGuess: number;
+  /** The guess divided by the agent's typical over-estimate at issue time (≥ 3 earlier done receipts). ms */
+  calibratedGuess?: number;
+  /** Messages from a person expected until done, counting the one that started the task (0 for agent hand-offs). */
   predictedHumanPrompts: number;
   baseline: BaselineRef | null;
   ruleVersion: string;
@@ -43,40 +49,56 @@ export interface Receipt {
   parent?: string;
 }
 
+/** One measured window: a stretch of one session. */
+export interface Window { sessionId: string; start: number; end: number }
+
 export interface Actual {
   start: number; end: number;
   wallEngaged: number; agentWork: number; externalWait: number; humanInLoop: number; unobserved: number;
-  /** Time waiting on open sub-tasks while this session had nothing of its own running (part of task time). */
+  /** Time waiting on sub-tasks while this session had nothing of its own running (part of task time). */
   delegatedWait?: number;
+  /** Agent time summed over this session's streams (in-session sub-agents counted separately). */
+  agentSummed?: number;
   humanPrompts: number; turns: number;
+  /** The windows measured (one per session stretch); absent on early receipts (then [start, end]). */
+  windows?: Window[];
 }
 
 /**
- * A sub-task, declared by the session that holds `parent`: scope and the declarer's guess. Another session
- * (another agent, harness or machine) claims it, which binds the window to that session from the claim on.
+ * A sub-task, declared by the session that holds `parent`: scope, the declarer's locked guess and the computed
+ * estimate (baseline at declaration, coded adjustments). Another session claims it, which starts its window.
  */
 export interface SubtaskDecl {
   t: "subtask"; v: 1; id: string; parent: string; at: number;
   scope: string; kind: Kind | "unclassified"; kindSource: "explicit" | "rules"; size: Size; clock: Clock;
   unaidedGuess: number; predictedHumanPrompts: number;
+  calibratedGuess?: number;
+  baseline?: BaselineRef | null; model?: string | null;
+  finalEstimate?: number; basis?: FinalBasis; adjustments?: Adjustment[];
+  /** Another sub-task of the same parent that must finish first (for the team's critical path). */
+  after?: string;
 }
 
 export interface Claim {
   t: "claim"; id: string; at: number; sessionId: string; opener: "first" | "later"; model: string | null;
   baseline: BaselineRef | null; ruleVersion: string; dataCutoff: number;
+  /** Where the worker's window starts: the hand-off prompt (absent on early claims: `at`). */
+  windowFrom?: number;
 }
 
 export type CloseStatus = "done" | "paused" | "abandoned";
 
 /**
- * The only ways to move a final estimate off the baseline: fixed codes for concrete, checkable reasons, each with
- * the direction it may move the estimate (+1 adds time, -1 removes it). The final is computed, never typed.
+ * The ways to move a final estimate off the baseline: fixed codes for waits known to take minutes, sized from
+ * measured history where there is some. They only add time. The final is computed, never typed.
  */
-export const ADJUSTMENTS = {
-  build: 1, ci: 1, deploy: 1, "test-suite": 1, external: 1, browser: 1, migration: 1, "multi-part": 1,
-  "small-change": -1, "known-fix": -1, mechanical: -1, "partly-done": -1,
+export const ADJUSTMENTS = { build: 1, ci: 1, deploy: 1, external: 1 } as const;
+/** Codes accepted before the menu was cut (still read and scored). */
+const RETIRED_ADJUSTMENTS = {
+  "test-suite": 1, browser: 1, migration: 1, "multi-part": 1, "small-change": -1, "known-fix": -1, mechanical: -1, "partly-done": -1,
 } as const;
-export type AdjustCode = keyof typeof ADJUSTMENTS;
+export type AdjustCode = keyof typeof ADJUSTMENTS | keyof typeof RETIRED_ADJUSTMENTS;
+const ALL_ADJUSTMENTS: Record<string, number> = { ...ADJUSTMENTS, ...RETIRED_ADJUSTMENTS };
 export interface Adjustment { code: AdjustCode; ms: number }
 /** What the final starts from: the baseline P50 (default), its P80 (named risk), or the guess when there is no baseline. */
 export type FinalBasis = "p50" | "p80" | "guess";
@@ -89,19 +111,24 @@ export type ReceiptEvent =
   | Receipt
   | SubtaskDecl
   | Claim
-  /** `basis` and `adjustments` are absent on early, free-typed finals. */
-  | { t: "final"; id: string; at: number; finalEstimate: number; basis?: FinalBasis; adjustments?: Adjustment[] }
+  /**
+   * The forecast. The first one is the issued forecast and is final; later ones carry `replan` and are kept as
+   * dated replans, never scored. `basis` and `adjustments` are absent on early, free-typed finals.
+   */
+  | { t: "final"; id: string; at: number; finalEstimate: number; basis?: FinalBasis; adjustments?: Adjustment[]; replan?: boolean }
   | { t: "extend"; id: string; at: number }
   | { t: "close"; id: string; at: number; status: CloseStatus; actual: Actual | null }
-  /** Reopen a paused receipt with a new window in `sessionId` (any session, e.g. the next one). */
+  /** Reopen a paused receipt with a new window in `sessionId` starting at `at` (any session, e.g. the next one). */
   | { t: "resume"; id: string; at: number; sessionId: string }
   /**
    * Corrections. Windows and status are correctable; estimates and measured clocks are not (an amended window
    * is measured again from the transcript). `reopen` undoes a close of any status. `amend` moves the current
    * window's start and/or end; on a closed receipt it carries the actual re-measured over the new window.
+   * `remeasure` refreshes a closed parent's actual after one of its sub-tasks changed.
    */
   | { t: "reopen"; id: string; at: number }
   | { t: "amend"; id: string; at: number; from?: number; to?: number; actual?: Actual | null }
+  | { t: "remeasure"; id: string; at: number; actual: Actual | null }
   | { t: "exclude"; id: string; at: number; reason: ExcludeReason }
   | { t: "include"; id: string; at: number };
 
@@ -110,9 +137,19 @@ export interface ReceiptState {
   receipt: Receipt;
   /** False for a declared sub-task nobody has claimed yet. */
   claimed: boolean;
+  /** Start of the current window (prompt that started the task, claim, resume, or an amended start). */
+  windowStart: number;
+  /** Every window start of this receipt, by session (cuts earlier receipts' windows in that session). */
+  starts: { sessionId: string; at: number }[];
+  /** The issued forecast; null until `final`. */
   finalEstimate: number | null;
+  finalAt: number | null;
+  /** How the issued forecast was computed; null for early free-typed finals. */
+  finalBasis: FinalBasis | null;
   /** How the final was composed; empty for early free-typed finals. */
   adjustments: Adjustment[];
+  /** Later forecasts, kept for the record, never scored. */
+  replans: { at: number; finalEstimate: number }[];
   /** Number of following chunks merged into this receipt's window. */
   extends: number;
   closed: { status: CloseStatus; actual: Actual | null; at: number } | null;
@@ -122,6 +159,8 @@ export interface ReceiptState {
   windowTo: number | null;
   /** Left out of scoring, with the reason code. */
   excluded: ExcludeReason | null;
+  /** Set on sub-tasks: the sub-task that had to finish first. */
+  after: string | null;
 }
 
 export const receiptsPath = (cfg: Pick<Config, "home">) => join(cfg.home, "receipts.jsonl");
@@ -130,19 +169,24 @@ export function newId(now = Date.now()): string {
   return `r-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
+function checkAdjustments(list: Adjustment[] | undefined, active: boolean): void {
+  for (const a of list ?? []) {
+    const dir = active ? (ADJUSTMENTS as Record<string, number>)[a.code] : ALL_ADJUSTMENTS[a.code];
+    if (dir === undefined) throw new Error(`unknown adjustment ${a.code}`);
+    if (!Number.isFinite(a.ms) || Math.sign(a.ms) !== dir) throw new Error(`adjustment ${a.code} must be ${dir > 0 ? "+" : "-"}minutes`);
+  }
+}
+
 function checkEvent(e: ReceiptEvent): void {
   if (!ID_RE.test(e.id)) throw new Error("receipt id not id-like");
   if ((e.t === "claim" || e.t === "resume") && !ID_RE.test(e.sessionId)) throw new Error("session id not id-like");
   if (e.t === "subtask" && !ID_RE.test(e.parent)) throw new Error("parent id not id-like");
+  if (e.t === "subtask" && e.after !== undefined && !ID_RE.test(e.after)) throw new Error("after id not id-like");
   if (e.t === "exclude" && !(EXCLUDE_REASONS as readonly string[]).includes(e.reason)) throw new Error(`reason must be one of ${EXCLUDE_REASONS.join(", ")}`);
   if (e.t === "final") {
     if (!(e.finalEstimate > 0)) throw new Error("final estimate must be > 0");
     if (e.basis !== undefined && !["p50", "p80", "guess"].includes(e.basis)) throw new Error("unknown final basis");
-    for (const a of e.adjustments ?? []) {
-      const dir = (ADJUSTMENTS as Record<string, number>)[a.code];
-      if (dir === undefined) throw new Error(`unknown adjustment ${a.code}`);
-      if (!Number.isFinite(a.ms) || Math.sign(a.ms) !== dir) throw new Error(`adjustment ${a.code} must be ${dir > 0 ? "+" : "-"}minutes`);
-    }
+    checkAdjustments(e.adjustments, true);
   }
   if (e.t === "amend") {
     if (e.from === undefined && e.to === undefined) throw new Error("amend needs from and/or to");
@@ -151,18 +195,28 @@ function checkEvent(e: ReceiptEvent): void {
   }
   if (e.t !== "receipt" && e.t !== "subtask") return;
   if (e.t === "receipt" && !ID_RE.test(e.sessionId)) throw new Error("session id not id-like");
+  if (e.t === "receipt" && e.windowFrom !== undefined && !(e.windowFrom <= e.issuedAt)) throw new Error("window can't start after the issue time");
+  if (e.t === "subtask") {
+    checkAdjustments(e.adjustments, true);
+    if (e.finalEstimate !== undefined && !(e.finalEstimate > 0)) throw new Error("final estimate must be > 0");
+  }
   if (e.scope.length === 0 || e.scope.length > SCOPE_MAX || /[\r\n]/.test(e.scope)) throw new Error(`scope must be one line of 1-${SCOPE_MAX} chars`);
   if (![...KINDS, "unclassified"].includes(e.kind)) throw new Error("unknown kind");
   if (!(SIZES as readonly string[]).includes(e.size)) throw new Error("size must be S, M or L");
   if (!(CLOCKS as readonly string[]).includes(e.clock)) throw new Error("unknown clock");
   if (!(e.unaidedGuess > 0)) throw new Error("unaided guess must be > 0");
-  if (!(Number.isInteger(e.predictedHumanPrompts) && e.predictedHumanPrompts >= 1)) throw new Error("predicted human prompts must be an integer ≥ 1");
+  if (!(Number.isInteger(e.predictedHumanPrompts) && e.predictedHumanPrompts >= 0)) throw new Error("predicted human prompts must be an integer ≥ 0");
 }
 
 export function appendEvent(cfg: Pick<Config, "home">, e: ReceiptEvent): void {
   checkEvent(e);
   appendFileSync(receiptsPath(cfg), JSON.stringify(e) + "\n");
 }
+
+const blank = (receipt: Receipt, claimed: boolean, start: number): ReceiptState => ({
+  receipt, claimed, windowStart: start, starts: claimed ? [{ sessionId: receipt.sessionId, at: start }] : [],
+  finalEstimate: null, finalAt: null, finalBasis: null, adjustments: [], replans: [], extends: 0, closed: null, segments: [], windowTo: null, excluded: null, after: null,
+});
 
 export function readReceipts(cfg: Pick<Config, "home">): Map<string, ReceiptState> {
   const out = new Map<string, ReceiptState>();
@@ -172,11 +226,15 @@ export function readReceipts(cfg: Pick<Config, "home">): Map<string, ReceiptStat
     if (!line) continue;
     let e: ReceiptEvent;
     try { e = JSON.parse(line); } catch { continue; }
-    if (e.t === "receipt") { out.set(e.id, { receipt: e, claimed: true, finalEstimate: null, adjustments: [], extends: 0, closed: null, segments: [], windowTo: null, excluded: null }); continue; }
+    if (!e || typeof e !== "object" || typeof e.id !== "string") continue;
+    if (e.t === "receipt") { out.set(e.id, blank(e, true, e.windowFrom ?? e.issuedAt)); continue; }
     if (e.t === "subtask") {
-      const { t: _t, at, ...rest } = e;
-      const receipt: Receipt = { ...rest, t: "receipt", issuedAt: at, sessionId: "", opener: "first", model: null, baseline: null, ruleVersion: "", dataCutoff: 0 };
-      out.set(e.id, { receipt, claimed: false, finalEstimate: null, adjustments: [], extends: 0, closed: null, segments: [], windowTo: null, excluded: null });
+      const { t: _t, at, finalEstimate, basis, adjustments, after, baseline, model, ...rest } = e;
+      const receipt: Receipt = { ...rest, t: "receipt", issuedAt: at, sessionId: "", opener: "later", model: model ?? null, baseline: baseline ?? null, ruleVersion: "", dataCutoff: 0 };
+      const st = blank(receipt, false, at);
+      if (finalEstimate !== undefined) { st.finalEstimate = finalEstimate; st.finalAt = at; st.finalBasis = basis ?? null; st.adjustments = adjustments ?? []; }
+      st.after = after ?? null;
+      out.set(e.id, st);
       continue;
     }
     const st = out.get(e.id);
@@ -184,20 +242,33 @@ export function readReceipts(cfg: Pick<Config, "home">): Map<string, ReceiptStat
     // Corrections apply whether the receipt is open or closed.
     if (e.t === "exclude") { st.excluded = e.reason; continue; }
     if (e.t === "include") { st.excluded = null; continue; }
+    if (e.t === "final") {
+      // The first forecast is the issued one; later ones are replans.
+      if (st.finalEstimate === null && !e.replan && !st.closed) { st.finalEstimate = e.finalEstimate; st.finalAt = e.at; st.finalBasis = e.basis ?? null; st.adjustments = e.adjustments ?? []; }
+      else st.replans.push({ at: e.at, finalEstimate: e.finalEstimate });
+      continue;
+    }
     if (e.t === "amend") {
       if (!st.claimed) continue;
-      if (e.from !== undefined) st.receipt = { ...st.receipt, issuedAt: e.from };
+      if (e.from !== undefined) {
+        st.windowStart = e.from;
+        const last = st.starts.at(-1);
+        if (last) last.at = e.from;
+      }
       if (e.to !== undefined) st.windowTo = e.to;
       if (st.closed && e.actual !== undefined) st.closed = { ...st.closed, actual: e.actual };
       continue;
     }
+    if (e.t === "remeasure") { if (st.closed) st.closed = { ...st.closed, actual: e.actual }; continue; }
     if (st.closed) {
       // Closed receipts are final, except that a close can be undone and a paused one can be resumed.
       if (e.t === "reopen") st.closed = null;
       else if (e.t === "resume" && st.closed.status === "paused") {
         // A close freezes the combined actual of all windows so far: it replaces the earlier segments.
         if (st.closed.actual) st.segments = [st.closed.actual];
-        st.receipt = { ...st.receipt, sessionId: e.sessionId, issuedAt: e.at };
+        st.receipt = { ...st.receipt, sessionId: e.sessionId };
+        st.windowStart = e.at;
+        st.starts.push({ sessionId: e.sessionId, at: e.at });
         st.closed = null;
         st.extends = 0;
         st.windowTo = null;
@@ -206,11 +277,13 @@ export function readReceipts(cfg: Pick<Config, "home">): Map<string, ReceiptStat
     }
     if (e.t === "claim") {
       if (st.claimed) continue; // first claim wins
-      const { t: _t, id: _id, at, ...ctx } = e;
-      st.receipt = { ...st.receipt, ...ctx, issuedAt: at };
+      const { t: _t, id: _id, at, windowFrom, baseline, ...ctx } = e;
+      // The declaration's baseline is the issued one; the claim's only fills in when the declaration had none.
+      st.receipt = { ...st.receipt, ...ctx, baseline: st.receipt.baseline ?? baseline, issuedAt: at };
       st.claimed = true;
-    } else if (e.t === "final") { st.finalEstimate = e.finalEstimate; st.adjustments = e.adjustments ?? []; }
-    else if (e.t === "extend") st.extends++;
+      st.windowStart = windowFrom ?? at;
+      st.starts.push({ sessionId: e.sessionId, at: st.windowStart });
+    } else if (e.t === "extend") st.extends++;
     else if (e.t === "close") st.closed = { status: e.status, actual: e.actual, at: e.at };
   }
   return out;
@@ -221,21 +294,69 @@ interface ChunkSpan { idx: number; start: number; end: number; kind: string | nu
 const sessionChunks = (store: Store, sessionId: string) =>
   store.db.query<ChunkSpan, [string]>("SELECT idx, start, end, kind FROM chunks WHERE session_id = ? ORDER BY idx").all(sessionId);
 
+/** Latest window start of any other receipt in `sessionId` at or before `at` (a new window must start after it). */
+function priorStart(states: Iterable<ReceiptState>, sessionId: string, at: number, except?: ReceiptState): number {
+  let m = -Infinity;
+  for (const s of states) if (s !== except) for (const x of s.starts) if (x.sessionId === sessionId && x.at <= at && x.at > m) m = x.at;
+  return m;
+}
+
 /** Issue-time context for a new receipt in `sessionId` at `at`: opener and current model. */
-export function issueContext(store: Store, sessionId: string, at: number): { opener: "first" | "later"; model: string | null } {
+export function issueContext(store: Store, sessionId: string, at: number, states: Iterable<ReceiptState> = []): { opener: "first" | "later"; model: string | null } {
   const chunks = sessionChunks(store, sessionId);
   const current = [...chunks].reverse().find((c) => c.start <= at) ?? null;
   const firstTask = chunks.find((c) => c.kind !== null) ?? null;
-  const opener = !firstTask || !current || current.idx <= firstTask.idx ? "first" : "later";
+  // A second task in the same stretch of work is "later" too: an earlier receipt in the session says so.
+  const earlier = Number.isFinite(priorStart(states, sessionId, at));
+  const opener = earlier || (firstTask && current && current.idx > firstTask.idx) ? "later" : "first";
   const model = store.db.query<{ model: string }, [string, number]>(
     "SELECT model FROM messages WHERE session_id = ? AND agent_id IS NULL AND ts <= ? ORDER BY ts DESC LIMIT 1").get(sessionId, at)?.model ?? null;
   return { opener, model };
+}
+
+/**
+ * Where a window opened at `at` starts: the prompt (from a person or an agent) that started the current turn, if
+ * it is in the current stretch of work and after `floor` (an earlier receipt's start, a paused window's end);
+ * else `at`. The CLI call comes after the prompt, so starting at `at` would miss the prompt and the work before.
+ */
+export function taskStart(store: Store, cfg: Pick<Config, "idleCapMs">, sessionId: string, at: number, floor = -Infinity): number {
+  const prompt = store.db.query<{ ts: number }, [string, number]>(
+    "SELECT ts FROM records WHERE session_id = ? AND agent_id IS NULL AND kind = 'prompt' AND origin IN ('human', 'peer') AND ts <= ? ORDER BY ts DESC LIMIT 1").get(sessionId, at);
+  if (!prompt || prompt.ts <= floor) return at;
+  // Same stretch of work: no idle gap above the cap between the prompt and now.
+  const chunk = store.db.query<{ start: number; end: number }, [string, number]>(
+    "SELECT start, end FROM chunks WHERE session_id = ? AND start <= ? ORDER BY start DESC LIMIT 1").get(sessionId, prompt.ts);
+  if (chunk && at - chunk.end > cfg.idleCapMs) return at;
+  return prompt.ts;
+}
+
+/** Floor for a new window in `sessionId` at `at`: after other receipts' starts there and after this receipt's earlier windows. */
+export function windowFloor(states: Iterable<ReceiptState>, sessionId: string, at: number, own?: ReceiptState): number {
+  const prior = priorStart(states, sessionId, at, own);
+  const segEnd = own ? Math.max(-Infinity, ...own.segments.map((a) => a.end), own.closed?.actual?.end ?? -Infinity) : -Infinity;
+  return Math.max(prior, segEnd);
 }
 
 export function currentBaseline(store: Store, ruleVersion: string, clock: Clock): { lookup: (q: Pick<Unit, "kind" | "opener" | "model">) => BaselineRef | null; cutoff: number } {
   const { units } = loadUnits(store, { clock });
   const b = buildBaseline(units, { ruleVersion });
   return { lookup: (q) => lookup(b, q), cutoff: Number.isFinite(b.cutoff) ? b.cutoff : 0 };
+}
+
+/** Median measured duration per step for wait categories in this project (from the index), for sizing adjustments. */
+export function measuredWaits(store: Store, sessionId: string): { category: string; median: number; n: number }[] {
+  const proj = store.db.query<{ p: string | null }, [string]>("SELECT project_hash p FROM chunks WHERE session_id = ? AND project_hash IS NOT NULL ORDER BY start DESC LIMIT 1").get(sessionId)?.p;
+  if (!proj) return [];
+  const per = new Map<string, number[]>();
+  for (const r of store.db.query<{ steps: string | null; step_time: string | null }, [string]>("SELECT steps, step_time FROM chunks WHERE project_hash = ?").all(proj)) {
+    const n = JSON.parse(r.steps ?? "{}") as Record<string, number>, t = JSON.parse(r.step_time ?? "{}") as Record<string, number>;
+    for (const c of ["test", "build", "deploy", "ci", "install"]) if (n[c] && t[c] !== undefined) {
+      const xs = per.get(c) ?? [];
+      for (let i = 0; i < n[c]!; i++) xs.push(t[c]! / n[c]!);
+      per.set(c, xs);
+    }
+  }
+  return [...per].map(([category, xs]) => ({ category, median: quantile(xs.sort((a, b) => a - b), 0.5), n: xs.length }));
 }
 
 export interface Provisional {
@@ -245,17 +366,21 @@ export interface Provisional {
   settled: boolean;
 }
 
-/** Sum of a receipt's windows: earlier (paused) segments plus the current one. */
+const windowsOf = (a: Actual): Window[] => a.windows ?? [{ sessionId: "", start: a.start, end: a.end }];
+
+/** Sum of a receipt's windows: earlier (paused) segments plus the current one. The windows stay separate. */
 export function combineActuals(parts: (Actual | null)[]): Actual | null {
   const xs = parts.filter((a): a is Actual => a !== null);
   if (xs.length <= 1) return xs[0] ?? null;
   const sum = (k: "wallEngaged" | "agentWork" | "externalWait" | "humanInLoop" | "unobserved" | "humanPrompts" | "turns") => xs.reduce((n, a) => n + a[k], 0);
-  const del = xs.reduce((n, a) => n + (a.delegatedWait ?? 0), 0);
+  const opt = (k: "delegatedWait" | "agentSummed") => xs.reduce((n, a) => n + (a[k] ?? 0), 0);
+  const del = opt("delegatedWait"), summed = opt("agentSummed");
   return {
     start: Math.min(...xs.map((a) => a.start)), end: Math.max(...xs.map((a) => a.end)),
     wallEngaged: sum("wallEngaged"), agentWork: sum("agentWork"), externalWait: sum("externalWait"), humanInLoop: sum("humanInLoop"), unobserved: sum("unobserved"),
-    ...(del > 0 ? { delegatedWait: del } : {}),
+    ...(del > 0 ? { delegatedWait: del } : {}), ...(summed > 0 ? { agentSummed: summed } : {}),
     humanPrompts: sum("humanPrompts"), turns: sum("turns"),
+    windows: xs.flatMap(windowsOf),
   };
 }
 
@@ -271,10 +396,11 @@ function bridgeSpans(spans: [number, number][], cap: number): [number, number][]
 }
 
 /**
- * Provisional actuals. The window runs from issue time (claim time for a sub-task) to the end of the chunk it
- * was issued in (plus one chunk per `extend`), or to the next unrelated receipt in the same session, whichever
- * comes first. While sub-tasks are open, the gaps they cover don't end the window: it runs on through later
- * chunks and the waiting counts as `delegatedWait`. `context` holds every receipt (for parents and children).
+ * Provisional actuals. The window runs from its start (the prompt that started the task, the claim's hand-off,
+ * a resume) to the end of that chunk (plus one chunk per `extend`), or to the next unrelated receipt's start in
+ * the same session, whichever comes first. While sub-tasks run, the gaps they cover don't end the window: it runs
+ * on through later chunks. Only the sub-tasks' own windows count as delegated wait; the gaps between them
+ * (hand-off latency) stay in the window as unobserved time. `context` holds every receipt.
  */
 export function provisional(store: Store, cfg: Config, states: Iterable<ReceiptState>, now = Date.now(), context?: Iterable<ReceiptState>): Provisional[] {
   const targets = [...states];
@@ -282,47 +408,52 @@ export function provisional(store: Store, cfg: Config, states: Iterable<ReceiptS
   return targets.map((state) => {
     const r = state.receipt;
     if (!state.claimed) return { state, actual: null, settled: false };
-    // Base chunk: the last one starting at or before issue time. It may end just before the issue time (the
-    // transcript lags the CLI call); it still counts while that gap is within the idle cap.
+    const start = state.windowStart;
+    // Base chunk: the last one starting at or before the window start. It may end just before it (the transcript
+    // lags the CLI call); it still counts while that gap is within the idle cap.
     const all_ = sessionChunks(store, r.sessionId);
-    let base = all_.findLastIndex((c) => c.start <= r.issuedAt);
-    if (base < 0 || all_[base]!.end < r.issuedAt - cfg.idleCapMs) base = all_.findIndex((c) => c.start > r.issuedAt);
+    let base = all_.findLastIndex((c) => c.start <= start);
+    if (base < 0 || all_[base]!.end < start - cfg.idleCapMs) base = all_.findIndex((c) => c.start > start);
     const chunks = base < 0 ? [] : all_.slice(base);
     const related = (o: ReceiptState) => o.receipt.parent === r.id || r.parent === o.receipt.id;
-    const next = all.filter((o) => o !== state && o.claimed && o.receipt.sessionId === r.sessionId && o.receipt.issuedAt > r.issuedAt && !related(o))
-      .reduce((m, o) => Math.min(m, o.receipt.issuedAt), Infinity);
-    // Sub-task windows as measured in their own sessions (frozen once closed): idle workers don't count.
+    let next = Infinity;
+    for (const o of all) if (o !== state && !related(o)) for (const x of o.starts) if (x.sessionId === r.sessionId && x.at > start && x.at < next) next = x.at;
+    // Sub-task windows as measured in their own sessions (frozen once closed): one span per window.
     const spans = all.filter((c) => c.receipt.parent === r.id && c.claimed).flatMap((c): [number, number][] => {
       const a = c.closed ? c.closed.actual : provisional(store, cfg, [c], now, all)[0]!.actual;
-      return a ? [[a.start, a.end]] : [];
+      return a ? windowsOf(a).map((w): [number, number] => [w.start, w.end]) : [];
     });
-    const delegated = bridgeSpans(spans, cfg.idleCapMs);
+    const bridged = bridgeSpans(spans, cfg.idleCapMs); // continuity only
     const childOpen = all.some((c) => c.receipt.parent === r.id && !c.closed);
     if (chunks.length === 0) return { state, actual: combineActuals(state.segments), settled: (Number.isFinite(next) || state.windowTo !== null) && !childOpen };
     // Last chunk in the window: manual merges, then any chunk reached across a gap covered by delegated work.
-    const covered = (from: number, to: number) => delegated.some(([s, e]) => s <= from + cfg.idleCapMs && e >= to - cfg.idleCapMs);
+    const covered = (from: number, to: number) => bridged.some(([s, e]) => s <= from + cfg.idleCapMs && e >= to - cfg.idleCapMs);
     let li = Math.min(state.extends, chunks.length - 1);
     while (li + 1 < chunks.length && covered(chunks[li]!.end, chunks[li + 1]!.start)) li++;
     let end = chunks[li]!.end;
     // Sub-tasks still running (or finished) after this session's last activity extend the window to their end.
-    for (const [s, e] of delegated) if (s <= end + cfg.idleCapMs && e > end) end = e;
+    for (const [s, e] of bridged) if (s <= end + cfg.idleCapMs && e > end) end = e;
     if (state.windowTo !== null) end = state.windowTo; // amended end overrides the chunk rule
     end = Math.min(end, next);
-    const m = measureWindow(loadSession(store, r.sessionId), cfg, r.issuedAt, end, delegated);
+    const m = measureWindow(loadSession(store, r.sessionId), cfg, start, end, spans);
     const actual: Actual | null = m && {
-      start: r.issuedAt, end,
+      start, end,
       wallEngaged: m.wallEngaged, agentWork: m.agentWork, externalWait: m.externalWait, humanInLoop: m.humanInLoop, unobserved: m.unobserved,
       ...(m.delegatedWait > 0 ? { delegatedWait: m.delegatedWait } : {}),
+      ...(m.agentSummed > 0 ? { agentSummed: m.agentSummed } : {}),
       humanPrompts: m.humanPrompts, turns: m.turns,
+      windows: [{ sessionId: r.sessionId, start, end }],
     };
     const chunkOver = chunks.length > li + 1 || now - end > cfg.idleCapMs || (state.windowTo !== null && now > state.windowTo);
     return { state, actual: combineActuals([...state.segments, actual]), settled: !childOpen && (Number.isFinite(next) || chunkOver) };
   });
 }
 
-/** Measure a receipt's window as if it were open (for `amend` on a closed receipt). */
+/** Measure a receipt's window as if it were open (for `amend` and parent refreshes on a closed receipt). */
 export function remeasure(store: Store, cfg: Config, state: ReceiptState, context: Iterable<ReceiptState>, now = Date.now()): Actual | null {
-  return provisional(store, cfg, [{ ...state, closed: null }], now, context)[0]!.actual;
+  const open: ReceiptState = { ...state, closed: null };
+  const ctx = [...context].map((s) => (s === state ? open : s));
+  return provisional(store, cfg, [open], now, ctx)[0]!.actual;
 }
 
 /** All events for one receipt id, in log order (for `receipts --history`). */
@@ -339,39 +470,63 @@ export function readHistory(cfg: Pick<Config, "home">, id: string): ReceiptEvent
 
 export interface Suspect { id: string; problem: string; fix: string }
 
+const SUSPECT_PRE_WORK_MS = 2 * 60_000;
+
 /**
- * Closed receipts whose measurement looks wrong: a near-zero actual, or a close within two minutes of a resume
- * (the work was likely done before resuming). Each comes with the correction to propose.
+ * Closed receipts whose measurement looks wrong, each with the correction to propose: substantial work in the
+ * same stretch before the window started (the receipt was opened late), or a close within two minutes of a
+ * resume that no later amend corrected.
  */
-export function suspicious(cfg: Pick<Config, "home">, states: Iterable<ReceiptState>): Suspect[] {
+export function suspicious(store: Store, cfg: Config, states: Iterable<ReceiptState>): Suspect[] {
+  const list = [...states];
   const out: Suspect[] = [];
-  for (const s of states) {
-    if (!s.closed || s.excluded || s.closed.status === "abandoned") continue;
+  for (const s of list) {
+    if (!s.closed || s.excluded || s.closed.status === "abandoned" || !s.claimed) continue;
     const id = s.receipt.id;
-    const a = s.closed.actual;
-    const v = a ? clockValue(s.receipt.clock, a) : 0;
-    if (s.claimed && v < 60_000) out.push({ id, problem: `measured ${Math.round(v / 1000)} s`, fix: `wallpace amend ${id} --from <start>, or wallpace exclude ${id} --reason mismeasured` });
-    const hist = readHistory(cfg, id);
+    const first = s.closed.actual ? windowsOf(s.closed.actual)[0] : undefined;
+    const sessionId = first?.sessionId || s.receipt.sessionId;
+    const start = first?.start ?? s.windowStart;
+    const chunk = store.db.query<{ start: number; end: number }, [string, number]>(
+      "SELECT start, end FROM chunks WHERE session_id = ? AND start <= ? ORDER BY start DESC LIMIT 1").get(sessionId, start);
+    if (chunk && chunk.end >= start - cfg.idleCapMs) {
+      // Only time after every earlier receipt's start and measured window in this session counts as "before".
+      let boundary = priorStart(list, sessionId, start - 1, s);
+      for (const o of list) if (o !== s && o.closed?.actual) for (const w of windowsOf(o.closed.actual))
+        if ((w.sessionId === sessionId || w.sessionId === "") && w.end < start && w.end > boundary) boundary = w.end;
+      const from = Math.max(chunk.start, boundary + 1);
+      const m = from < start ? measureWindow(loadSession(store, sessionId), cfg, from, start - 1) : null;
+      const pre = m ? m.wallEngaged - m.humanInLoop : 0;
+      if (pre >= SUSPECT_PRE_WORK_MS) out.push({ id, problem: `${Math.round(pre / 60_000)} min of work in the same stretch before the window started`, fix: `wallpace amend ${id} --from <when the task started>` });
+    }
+    const hist = readHistory(cfg, id).filter((e) => e.id === id);
     const lastResume = hist.findLast((e) => e.t === "resume");
     const lastClose = hist.findLast((e) => e.t === "close");
-    if (lastResume && lastClose && lastClose.at > lastResume.at && lastClose.at - lastResume.at < 120_000)
+    const amendedAfter = lastClose && hist.some((e) => e.t === "amend" && e.at > lastClose.at);
+    if (lastResume && lastClose && lastClose.at > lastResume.at && lastClose.at - lastResume.at < 120_000 && !amendedAfter)
       out.push({ id, problem: "closed within 2 min of resuming (work likely done before the resume)", fix: `wallpace amend ${id} --from <when the work started>` });
   }
   return out;
 }
 
 /**
- * The final estimate from a basis plus adjustments, and the worst case to quote with it (the baseline P80 moved
- * by the same adjustments, never below the final). Without a baseline the basis is the unaided guess.
+ * The final estimate from a basis plus adjustments, and the planning bound to quote with it (the baseline P80
+ * moved by the same adjustments, never below the final). Without a baseline the basis is the unaided guess.
  */
-export function composeFinal(r: Pick<Receipt, "baseline" | "unaidedGuess">, basis: "p50" | "p80", adjustments: Adjustment[]): { basis: FinalBasis; final: number; worst: number } {
+export function composeFinal(r: Pick<Receipt, "baseline" | "unaidedGuess">, basis: "p50" | "p80", adjustments: Adjustment[]): { basis: FinalBasis; final: number; bound: number } {
   const delta = adjustments.reduce((n, a) => n + a.ms, 0);
   const b = r.baseline;
   const used: FinalBasis = b ? basis : "guess";
   const start = b ? (basis === "p80" ? b.p80 : b.p50) : r.unaidedGuess;
   const final = Math.max(60_000, Math.round(start + delta));
-  return { basis: used, final, worst: Math.max(final, Math.round((b?.p80 ?? final) + delta)) };
+  return { basis: used, final, bound: Math.max(final, Math.round((b?.p80 ?? final) + delta)) };
 }
+
+const isDone = (s: ReceiptState, clock?: Clock) =>
+  !s.excluded && s.closed?.status === "done" && !!s.closed.actual && clockValue(clock ?? s.receipt.clock, s.closed.actual) > 0;
+const actualOn = (s: ReceiptState, clock?: Clock) => clockValue(clock ?? s.receipt.clock, s.closed!.actual!);
+const median = (xs: number[]) => quantile([...xs].sort((a, b) => a - b), 0.5);
+/** A forecast that left the baseline P50 (typed finals were whole minutes, so within a minute counts as unmoved). */
+const movedOff = (s: ReceiptState) => !!s.receipt.baseline && s.finalEstimate !== null && Math.abs(s.finalEstimate - s.receipt.baseline.p50) >= 60_000;
 
 export interface TrackRecord {
   n: number;
@@ -385,71 +540,137 @@ export interface TrackRecord {
 
 const MIN_OWN_RECORD = 3;
 
-/** How the agent's own estimates have fared on closed `done` receipts (own clock), for the model when it has enough. */
-export function trackRecord(states: Iterable<ReceiptState>, model: string | null): TrackRecord {
-  const done = [...states].filter((s) => !s.excluded && !s.receipt.parent && s.closed?.status === "done" && s.closed.actual && clockValue(s.receipt.clock, s.closed.actual) > 0);
+/** How the agent's own estimates have fared on closed `done` receipts, for the model when it has enough. */
+export function trackRecord(states: Iterable<ReceiptState>, model: string | null, clock?: Clock, before = Infinity): TrackRecord {
+  const done = [...states].filter((s) => !s.receipt.parent && isDone(s, clock) && s.closed!.at < before);
   const own = done.filter((s) => s.receipt.model === model);
   const rows = own.length >= MIN_OWN_RECORD ? own : done;
-  const act = (s: ReceiptState) => clockValue(s.receipt.clock, s.closed!.actual!);
-  const logs = rows.map((s) => Math.log(s.receipt.unaidedGuess / act(s))).sort((a, b) => a - b);
-  const moved = rows.filter((s) => s.receipt.baseline && s.finalEstimate && Math.abs(s.finalEstimate - s.receipt.baseline.p50) >= 60_000); // typed finals were whole minutes
-  const err = (est: number, s: ReceiptState) => Math.abs(Math.log(act(s) / est));
+  const logs = rows.map((s) => Math.log(s.receipt.unaidedGuess / actualOn(s, clock)));
+  const moved = rows.filter(movedOff);
+  const err = (est: number, s: ReceiptState) => Math.abs(Math.log(actualOn(s, clock) / est));
   return {
     n: rows.length, model: own.length >= MIN_OWN_RECORD ? model : null,
-    guessFactor: rows.length ? Math.exp(quantile(logs, 0.5)) : NaN,
+    guessFactor: rows.length ? Math.exp(median(logs)) : NaN,
     adjusted: moved.length, worse: moved.filter((s) => err(s.finalEstimate!, s) > err(s.receipt.baseline!.p50, s)).length,
   };
 }
 
-/** Per adjustment code: how often it was used and how the final compared with the plain baseline P50 on those receipts. */
-export function scoreAdjustments(states: Iterable<ReceiptState>): { code: AdjustCode; n: number; final: number; baseline: number }[] {
-  const done = [...states].filter((s) => !s.excluded && s.closed?.status === "done" && s.closed.actual && s.receipt.baseline && s.finalEstimate && clockValue(s.receipt.clock, s.closed.actual) > 0);
-  const med = (xs: number[]) => quantile(xs.sort((a, b) => a - b), 0.5);
-  return (Object.keys(ADJUSTMENTS) as AdjustCode[]).flatMap((code) => {
+/** The guess divided by the agent's typical over-estimate so far; only with ≥ 3 earlier done receipts. */
+export function calibrate(guess: number, t: TrackRecord): number | undefined {
+  return t.n >= MIN_OWN_RECORD && Number.isFinite(t.guessFactor) && t.guessFactor > 0 ? Math.round(guess / t.guessFactor) : undefined;
+}
+
+export const MIN_CODE_N = 5;
+
+/**
+ * Per adjustment code: uses, and how the final compared with the plain baseline P50 on those receipts, plus the
+ * measured external wait (what wait codes claim to add). Codes with fewer than MIN_CODE_N uses are counted only.
+ */
+export function scoreAdjustments(states: Iterable<ReceiptState>, clock?: Clock): { code: AdjustCode; n: number; final?: number; baseline?: number; claimed?: number; waited?: number }[] {
+  const done = [...states].filter((s) => isDone(s, clock) && s.receipt.baseline && s.finalEstimate);
+  return (Object.keys(ALL_ADJUSTMENTS) as AdjustCode[]).flatMap((code) => {
     const rows = done.filter((s) => s.adjustments.some((a) => a.code === code));
     if (rows.length === 0) return [];
-    const err = (est: number, s: ReceiptState) => Math.abs(Math.log(clockValue(s.receipt.clock, s.closed!.actual!) / est));
-    return [{ code, n: rows.length, final: med(rows.map((s) => err(s.finalEstimate!, s))), baseline: med(rows.map((s) => err(s.receipt.baseline!.p50, s))) }];
+    if (rows.length < MIN_CODE_N) return [{ code, n: rows.length }];
+    const err = (est: number, s: ReceiptState) => Math.abs(Math.log(actualOn(s, clock) / est));
+    return [{
+      code, n: rows.length,
+      final: median(rows.map((s) => err(s.finalEstimate!, s))), baseline: median(rows.map((s) => err(s.receipt.baseline!.p50, s))),
+      claimed: median(rows.map((s) => s.adjustments.find((a) => a.code === code)!.ms)), waited: median(rows.map((s) => s.closed!.actual!.externalWait)),
+    }];
   });
 }
 
-export interface Effort { elapsed: number; own: number; subtasks: number; total: number; parallelism: number }
+export interface Effort { elapsed: number; own: number; subtasks: number; total: number; parallelism: number; unmeasured: number }
 
 /**
  * Team roll-up on `clock`: the parent's elapsed time (its own window, delegated waits included), its own work
  * (elapsed minus delegated waits), and the sub-tasks' measured time. Parallelism = total effort / elapsed.
+ * `unmeasured` counts sub-tasks without an actual (not claimed, or nothing measured): their effort is missing.
  */
 export function rollUp(parent: Actual, children: (Actual | null)[], clock: Clock): Effort {
   const elapsed = clockValue(clock, parent);
   const own = Math.max(0, elapsed - (parent.delegatedWait ?? 0));
   const subtasks = children.reduce((sum, a) => sum + (a ? clockValue(clock, a) : 0), 0);
   const total = own + subtasks;
-  return { elapsed, own, subtasks, total, parallelism: elapsed > 0 ? total / elapsed : 0 };
+  return { elapsed, own, subtasks, total, parallelism: elapsed > 0 ? total / elapsed : 0, unmeasured: children.filter((a) => !a).length };
 }
 
-export interface PairedScore { n: number; guess: number; baseline: number; final: number; baselineCover80: number; prompts: number }
+/** Longest chain of sub-task estimates (by `after`) under `parentId`: the team's critical path as planned. */
+export function criticalPath(parentId: string, states: Iterable<ReceiptState>): number {
+  const kids = [...states].filter((s) => s.receipt.parent === parentId);
+  const byId = new Map(kids.map((s) => [s.receipt.id, s]));
+  const memo = new Map<string, number>();
+  const est = (s: ReceiptState) => s.finalEstimate ?? s.receipt.baseline?.p50 ?? s.receipt.unaidedGuess;
+  const chain = (s: ReceiptState, depth = 0): number => {
+    const hit = memo.get(s.receipt.id);
+    if (hit !== undefined) return hit;
+    const prev = s.after && depth < kids.length ? byId.get(s.after) : undefined;
+    const v = est(s) + (prev ? chain(prev, depth + 1) : 0);
+    memo.set(s.receipt.id, v);
+    return v;
+  };
+  return kids.reduce((m, s) => Math.max(m, chain(s)), 0);
+}
+
+export interface EstimatorStats { medAbsLog: number; bias: number }
+export interface Pair { n: number; a: EstimatorStats; p50: EstimatorStats; p50Wins: number; ties: number }
+export interface ScoreReport {
+  n: number;
+  guess: Pair; final: Pair; calibrated: Pair;
+  /** Finals before computed finals (free-typed), and computed ones. */
+  typedFinals: number; computedFinals: number;
+  p80: { n: number; coverage: number; width: number };
+  prompts: { n: number; medAbsErr: number; exact: number };
+  status: { issued: number; open: number; paused: number; abandoned: number; done: number; excluded: Record<string, number> };
+}
 
 /**
- * Paired scoring over closed `done` receipts: median |log(actual / estimate)| for the unaided guess, the
- * baseline P50 and the final estimate; P80 coverage of the baseline; median |log| of predicted human prompts.
- * Each receipt is scored on its own clock unless `clock` overrides it (the estimates stay as issued).
+ * Paired scoring over closed `done` receipts. Each estimator is compared with the baseline P50 on the receipts
+ * where both exist: median |log(actual/estimate)|, median signed log(estimate/actual) (bias > 0 = too high), and
+ * how often the P50 was closer. P80: coverage and median width (P80 ÷ actual). Prompts: absolute count error.
+ * Each receipt is scored on its own clock unless `clock` overrides it (estimates stay as issued: a sensitivity view).
  */
-export function scoreReceipts(states: Iterable<ReceiptState>, clock?: Clock): PairedScore {
-  const act = (s: ReceiptState) => clockValue(clock ?? s.receipt.clock, s.closed!.actual!);
-  const done = [...states].filter((s) => !s.excluded && s.closed?.status === "done" && s.closed.actual && act(s) > 0);
-  const med = (xs: number[]) => quantile(xs.sort((a, b) => a - b), 0.5);
-  const err = (est: number | null | undefined, act: number) => (est && est > 0 ? Math.abs(Math.log(act / est)) : NaN);
-  const rows = done.map((s) => ({ s, a: s.closed!.actual!, t: act(s) }));
-  const finite = (xs: number[]) => xs.filter(Number.isFinite);
+export function scoreReceipts(states: Iterable<ReceiptState>, clock?: Clock): ScoreReport {
+  const list = [...states];
+  const done = list.filter((s) => isDone(s, clock));
+  const stats = (rows: { est: number; act: number }[]): EstimatorStats => ({
+    medAbsLog: rows.length ? median(rows.map((r) => Math.abs(Math.log(r.act / r.est)))) : NaN,
+    bias: rows.length ? median(rows.map((r) => Math.log(r.est / r.act))) : NaN,
+  });
+  const pair = (estOf: (s: ReceiptState) => number | null | undefined): Pair => {
+    const rows = done.flatMap((s) => {
+      const e = estOf(s), p = s.receipt.baseline?.p50;
+      return e && e > 0 && p ? [{ e, p, act: actualOn(s, clock) }] : [];
+    });
+    let wins = 0, ties = 0;
+    for (const r of rows) {
+      const de = Math.abs(Math.log(r.act / r.e)), dp = Math.abs(Math.log(r.act / r.p));
+      if (Math.abs(de - dp) < 1e-9) ties++;
+      else if (dp < de) wins++;
+    }
+    return { n: rows.length, a: stats(rows.map((r) => ({ est: r.e, act: r.act }))), p50: stats(rows.map((r) => ({ est: r.p, act: r.act }))), p50Wins: wins, ties };
+  };
+  const withBase = done.filter((s) => s.receipt.baseline);
+  const promptRows = done.map((s) => Math.abs(s.receipt.predictedHumanPrompts - s.closed!.actual!.humanPrompts));
+  const excluded: Record<string, number> = {};
+  for (const s of list) if (s.excluded) excluded[s.excluded] = (excluded[s.excluded] ?? 0) + 1;
   return {
-    n: rows.length,
-    guess: med(finite(rows.map(({ s, t }) => err(s.receipt.unaidedGuess, t)))),
-    baseline: med(finite(rows.map(({ s, t }) => err(s.receipt.baseline?.p50, t)))),
-    final: med(finite(rows.map(({ s, t }) => err(s.finalEstimate, t)))),
-    baselineCover80: (() => {
-      const xs = rows.filter(({ s }) => s.receipt.baseline);
-      return xs.length ? xs.filter(({ s, t }) => t <= s.receipt.baseline!.p80).length / xs.length : NaN;
-    })(),
-    prompts: med(finite(rows.map(({ s, a }) => err(s.receipt.predictedHumanPrompts, Math.max(1, a.humanPrompts))))),
+    n: done.length,
+    guess: pair((s) => s.receipt.unaidedGuess),
+    final: pair((s) => s.finalEstimate),
+    calibrated: pair((s) => s.receipt.calibratedGuess),
+    typedFinals: done.filter((s) => s.finalEstimate !== null && s.finalBasis === null).length,
+    computedFinals: done.filter((s) => s.finalBasis !== null).length,
+    p80: {
+      n: withBase.length,
+      coverage: withBase.length ? withBase.filter((s) => actualOn(s, clock) <= s.receipt.baseline!.p80).length / withBase.length : NaN,
+      width: withBase.length ? median(withBase.map((s) => s.receipt.baseline!.p80 / actualOn(s, clock))) : NaN,
+    },
+    prompts: { n: promptRows.length, medAbsErr: promptRows.length ? median(promptRows) : NaN, exact: promptRows.filter((d) => d === 0).length },
+    status: {
+      issued: list.length, open: list.filter((s) => !s.closed).length, done: list.filter((s) => s.closed?.status === "done").length,
+      paused: list.filter((s) => s.closed?.status === "paused").length, abandoned: list.filter((s) => s.closed?.status === "abandoned").length, excluded,
+    },
   };
 }

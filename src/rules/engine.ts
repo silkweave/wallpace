@@ -27,12 +27,18 @@ export interface Ruleset {
   ignore: RegExp[];
   /** Prompt length (chars) at which the length-derived size becomes M and L. */
   sizeByLength: { M: number; L: number };
+  /**
+   * Prompts matching any of these are messages from another agent, not from a person: for hosts that deliver
+   * agent messages as plain prompts without a structured origin. Local configuration (`<home>/origins.yaml`);
+   * empty by default, since the envelope format belongs to the host.
+   */
+  peerPrompts: RegExp[];
 }
 
 const RULE_ID = /^[a-z0-9][\w.\-]{0,63}$/;
 
 /** Parse and validate a rules file (YAML). Throws one error listing every problem. */
-export function parseRules(text: string): Ruleset {
+export function parseRules(text: string, overlay: { peer_prompts?: unknown } = {}): Ruleset {
   const doc = Bun.YAML.parse(text) as any;
   const errors: string[] = [];
   if (!doc || typeof doc !== "object" || !Array.isArray(doc.rules)) throw new Error("rules: expected a mapping with a `rules` list");
@@ -42,6 +48,13 @@ export function parseRules(text: string): Ruleset {
   const ignore = (doc.ignore ?? []).flatMap((p: unknown, j: number) => {
     const problem = typeof p === "string" ? lintPattern(p) : "not a string";
     if (problem) { errors.push(`ignore[${j}]: ${problem}`); return []; }
+    return [new RegExp(p as string, "iu")];
+  });
+  const peerList = [...(Array.isArray(doc?.peer_prompts) ? doc.peer_prompts : []), ...(Array.isArray(overlay.peer_prompts) ? overlay.peer_prompts : [])];
+  if (overlay.peer_prompts !== undefined && !Array.isArray(overlay.peer_prompts)) errors.push("peer_prompts: expected a list of patterns");
+  const peerPrompts = peerList.flatMap((p: unknown, j: number) => {
+    const problem = typeof p === "string" ? lintPattern(p) : "not a string";
+    if (problem) { errors.push(`peer_prompts[${j}]: ${problem}`); return []; }
     return [new RegExp(p as string, "iu")];
   });
   const seen = new Set<string>();
@@ -73,8 +86,12 @@ export function parseRules(text: string): Ruleset {
   });
   if (errors.length > 0) throw new Error(`invalid rules:\n  ${errors.join("\n  ")}`);
 
-  const canonical = JSON.stringify({ sbl, ignore: ignore.map(String), rules: rules.map((r) => ({ ...r, any: r.any.map(String), none: r.none.map(String) })) });
-  return { version: shortHash(canonical), rules, ignore, sizeByLength: { M: sbl.M, L: sbl.L } };
+  const canonical = JSON.stringify({
+    sbl, ignore: ignore.map(String), rules: rules.map((r) => ({ ...r, any: r.any.map(String), none: r.none.map(String) })),
+    // Only part of the version when set, so existing indexes stay valid without local peer patterns.
+    ...(peerPrompts.length ? { peer: peerPrompts.map(String) } : {}),
+  });
+  return { version: shortHash(canonical), rules, ignore, sizeByLength: { M: sbl.M, L: sbl.L }, peerPrompts };
 }
 
 /**
@@ -82,6 +99,9 @@ export function parseRules(text: string): Ruleset {
  * earlier rule). Without a size rule, size comes from prompt length. Ignored prompts return null.
  * Text is read here and dropped.
  */
+/** Whether a prompt is an agent message by the local peer patterns. Text is read here and dropped. */
+export const isPeerPrompt = (text: string, rs: Ruleset): boolean => rs.peerPrompts.some((re) => re.test(text.slice(0, MAX_INPUT)));
+
 export function classify(text: string, rs: Ruleset): Label | null {
   const input = text.slice(0, MAX_INPUT);
   if (rs.ignore.some((re) => re.test(input))) return null;

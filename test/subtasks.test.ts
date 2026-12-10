@@ -111,7 +111,7 @@ describe("sub-tasks", () => {
     // Sub-tasks score against the declarer's guess.
     const s = scoreReceipts([states.get("r-sub")!]);
     expect(s.n).toBe(1);
-    expect(s.guess).toBeCloseTo(Math.abs(Math.log((min(30) - min(5) - sec(5)) / min(20))), 6);
+    expect(s.guess.a.medAbsLog).toBeCloseTo(Math.abs(Math.log((min(30) - min(5) - sec(5)) / min(20))), 6);
   });
 
   test("events are validated", () => {

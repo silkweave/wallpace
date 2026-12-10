@@ -22,8 +22,12 @@ export interface Config {
 
 export const DEFAULT_RULES = new URL("../rules/default.yaml", import.meta.url).pathname;
 
-export function loadRules(cfg: Pick<Config, "rulesPath">): Ruleset {
-  return parseRules(readFileSync(cfg.rulesPath, "utf8"));
+/** Local origin settings (`<home>/origins.yaml`): `peer_prompts`, patterns for agent messages delivered as plain prompts. */
+export const originsPath = (cfg: Pick<Config, "home">) => join(cfg.home, "origins.yaml");
+
+export function loadRules(cfg: Pick<Config, "rulesPath"> & Partial<Pick<Config, "home">>): Ruleset {
+  const local = cfg.home && existsSync(originsPath({ home: cfg.home })) ? (Bun.YAML.parse(readFileSync(originsPath({ home: cfg.home }), "utf8")) as any) ?? {} : {};
+  return parseRules(readFileSync(cfg.rulesPath, "utf8"), { peer_prompts: local.peer_prompts });
 }
 
 export function defaultConfig(env: Record<string, string | undefined> = process.env): Config {

@@ -2,7 +2,7 @@ import { ID_RE } from "../store/schema.ts";
 import { shortHash } from "../util/hash.ts";
 import { categorizeTool } from "./categorize.ts";
 import type { Fact, Origin } from "./facts.ts";
-import { classify, type Ruleset } from "../rules/engine.ts";
+import { classify, isPeerPrompt, type Ruleset } from "../rules/engine.ts";
 
 /** Record types we read. Everything else (api-request*, latches, snapshots, ...) is skipped unparsed when possible. */
 const WANTED = new Set(["user", "assistant", "system", "cost-state"]);
@@ -132,7 +132,9 @@ export function normalize(r: any, ctx: NormalizeContext): Fact[] {
       return facts;
     }
     if (agentId) { record("activity", null); return facts; }
-    const o = origin(r);
+    let o = origin(r);
+    // Agent messages some hosts deliver as plain prompts (no structured origin): recognized by local patterns only.
+    if (o === "human" && !r.origin?.kind && ctx.rules?.peerPrompts.length && isPeerPrompt(textOf(content), ctx.rules)) o = "peer";
     const label = ctx.rules && (o === "human" || o === "peer") ? classify(textOf(content), ctx.rules) : null;
     record(o ? "prompt" : "activity", o, label);
     if (o === "notification") {

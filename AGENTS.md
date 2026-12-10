@@ -17,11 +17,11 @@ Plugin (Claude Code first, portable to other agent harnesses) that helps agents 
   - `store/` — `schema.ts` (**persisted-field allowlist**, every insert is checked), `db.ts` (SQLite index, rebuilt on `SCHEMA_VERSION` bump).
   - `rules/` — `engine.ts` (pure: rules YAML → kind + S/M/L + matched rule ids), `lint.ts` (pattern linter).
   - `baseline.ts` — units, quantile groups, hierarchical lookup; `backtest.ts` — chronological session-grouped folds, estimators, log pinball.
-  - `receipts.ts` — append-only `receipts.jsonl` (receipt / subtask / claim / final / extend / close / resume events, plus corrections: reopen / amend / exclude / include), delegated-wait windows, team roll-up, provisional actuals per receipt window, paired scoring.
+  - `receipts.ts` — append-only `receipts.jsonl` (receipt / subtask / claim / final / extend / close / resume events, plus corrections: reopen / amend / remeasure / exclude / include), windows anchored to the triggering prompt, per-session windows, delegated-wait credit, team roll-up and critical path, track record and calibrated guess, paired scoring on common rows, delegated-wait windows, team roll-up, provisional actuals per receipt window, paired scoring.
   - `calibrate.ts` — digest (prompt samples printed in-session, never stored), `rules diff` (relabel into `<home>/candidate/`, compare coverage + backtest), `rules apply`.
   - `ingest.ts` — incremental transcript ingest + rechunk (prompts labelled in memory; a rules change rebuilds the index); `cli.ts` — `wallpace ingest | chunks | classify | baseline | backtest | estimate | final | subtask | claim | receipts | close | resume | reopen | amend | exclude | include | score | digest | rules`.
 - `.claude-plugin/plugin.json` + `marketplace.json` (local marketplace: `claude plugin marketplace add <repo>`) + `skills/estimate`, `skills/subtask` (worker side of a hand-off), `skills/calibrate` — the Claude Code plugin (skills call `bun ${CLAUDE_SKILL_DIR}/../../src/cli.ts`).
-- `rules/default.yaml` — shipped rules; `~/.wallpace/rules.yaml` (or `WALLPACE_RULES`) replaces it.
+- `rules/default.yaml` — shipped rules; `~/.wallpace/rules.yaml` (or `WALLPACE_RULES`) replaces it. `~/.wallpace/origins.yaml` (`peer_prompts`) is local only: patterns for agent messages a host delivers as plain prompts.
 - `test/` — trap tests (`clocks.test.ts`), store/leak/label tests (`ingest.test.ts`), `rules.test.ts`, `baseline.test.ts`, `receipts.test.ts`, `subtasks.test.ts`, 10 hand-verified real traces (`traces.test.ts`, `fixtures/traces/`).
 - `scripts/make-fixture.ts` — sanitize a real session into a committed fixture (no text, ids remapped); `scripts/timeline.ts` — print a fixture as a ms timeline.
 
@@ -43,6 +43,7 @@ Plugin (Claude Code first, portable to other agent harnesses) that helps agents 
 - 2026-12-10: Primary clock is `task_time` = `wall_engaged − human_in_loop`: estimates exclude time waiting on the user (approvals, questions, replies); the user's share is `predicted_human_prompts`. Units are chunks with ≥ 60 s of task time. Receipts carry their clock.
 - 2026-12-10: Sub-tasks: a receipt holder declares sub-tasks, workers in other sessions claim them by id (plain text in the hand-off, any harness); waits on open sub-tasks count as delegated wait and don't split the parent; roll-up gives elapsed, effort, parallelism.
 - 2026-12-10: Record corrections are append-only events: windows and status are correctable (`reopen`, `amend --from/--to`, re-measured from the transcript), scoring membership via `exclude --reason <code>` (fixed codes); estimates and measured clocks are never edited.
+- 2026-12-10 (after WP-Review + WP-Neon; Neon wins conflicts): windows start at the prompt that started the task; the first `final` is frozen (`--replan` is recorded, not scored); adjustment codes cut to multi-minute waits (`build`, `ci`, `deploy`, `external`); per-session windows and sub-task-window-only delegated credit; parent close refused while sub-tasks are open; paired scoring with bias; calibrated guess recorded as a third estimator. Peer messages: structured `origin` first, local `origins.yaml` patterns as a stopgap, nothing host-specific in code. Response: `_docs/reviews/2026-12-10-response.md`.
 - 2026-12-10: The final estimate is computed, never typed: baseline P50 (default), P80 (named risk), plus fixed adjustment codes with signed minutes (`ADJUSTMENTS` in `receipts.ts`). Estimate output shows the agent's track record (guess factor, whether moving off the baseline helped); `final` prints the sentence for the user, gut and guess factor included. `score` reports each code.
 - 2026-12-10: The estimate skill starts from the baseline P50/P80 (adjust only for a concrete, checkable reason); agents close their own receipts on completion.
 - 2026-12-09: After Gate 1 + WP-Neon review: baseline key `(kind, opener, model)` → `(kind, opener)` → `kind` → pooled on chunks ≥ 60 s; prompt-derived size dropped from the key (agent-judged size stays on receipts); receipts carry `predicted_human_prompts`; P3 builds receipts first.
@@ -53,6 +54,7 @@ Plugin (Claude Code first, portable to other agent harnesses) that helps agents 
 - Use `WALLPACE_HOME` / `WALLPACE_TRANSCRIPTS` / `WALLPACE_RULES` to point at a scratch store when experimenting.
 - Prompt text may be read only transiently (rules engine, calibration digest); only labels and rule ids are stored. Rule ids come from the rules file, never from text.
 - The one stored text field is a receipt's or sub-task's `scope`: an agent-written line of ≤ 120 chars in `receipts.jsonl`.
+- Never parse a specific host's message envelopes in code: read the harness's structured fields; host formats belong in local config (`origins.yaml`).
 - Stay harness-neutral: no harness- or product-specific names in code, skills or public docs (shell tools are matched by pattern in `categorize.ts`).
 
 - Instruction file is `AGENTS.md` only. Do not create `CLAUDE.md`.

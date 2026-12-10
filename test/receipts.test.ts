@@ -96,11 +96,16 @@ describe("receipts", () => {
     expect(st.closed?.status).toBe("done");
     const s = scoreReceipts([st]);
     expect(s.n).toBe(1);
-    expect(s.final).toBeCloseTo(0, 6); // 9m actual vs 9m final
-    expect(s.guess).toBeCloseTo(Math.log(20 / 9), 6);
-    expect(s.baseline).toBeCloseTo(Math.log(10 / 9), 6);
-    expect(s.baselineCover80).toBe(1);
-    expect(s.prompts).toBeCloseTo(Math.log(2), 6); // predicted 2, actual 1
+    expect(s.final.a.medAbsLog).toBeCloseTo(0, 6); // 9m actual vs 9m final
+    expect(s.final.p50Wins).toBe(0);
+    expect(s.guess.a.medAbsLog).toBeCloseTo(Math.log(20 / 9), 6);
+    expect(s.guess.a.bias).toBeCloseTo(Math.log(20 / 9), 6); // too high
+    expect(s.guess.p50.medAbsLog).toBeCloseTo(Math.log(10 / 9), 6);
+    expect(s.guess.p50Wins).toBe(1);
+    expect(s.p80.coverage).toBe(1);
+    expect(s.prompts).toEqual({ n: 1, medAbsErr: 1, exact: 0 }); // predicted 2, actual 1
+    expect(s.typedFinals).toBe(1);
+    expect(st.replans.length).toBe(1); // the final after the close is kept as a replan, not scored
   });
 
   test("task_time excludes the user's gaps; score uses each receipt's clock unless overridden", () => {
@@ -112,8 +117,8 @@ describe("receipts", () => {
     expect(p!.actual?.humanInLoop).toBe(min(3)); // reply gap 2 → 5 min
     appendEvent(cfg, { t: "close", id: "r-a", at: T0 + min(80), status: "done", actual: p!.actual });
     const st = readReceipts(cfg).get("r-a")!;
-    expect(scoreReceipts([st]).final).toBeCloseTo(0, 6); // 6m task time vs 6m final
-    expect(scoreReceipts([st], "wall_engaged").final).toBeCloseTo(Math.log(9 / 6), 6);
+    expect(scoreReceipts([st]).final.a.medAbsLog).toBeCloseTo(0, 6); // 6m task time vs 6m final
+    expect(scoreReceipts([st], "wall_engaged").final.a.medAbsLog).toBeCloseTo(Math.log(9 / 6), 6);
     expect(() => appendEvent(cfg, receipt("r-b", min(2), { clock: "cpu" as never }))).toThrow("unknown clock");
   });
 
@@ -150,7 +155,8 @@ describe("receipts", () => {
   test("events are validated before they are written", () => {
     expect(() => appendEvent(cfg, receipt("r-x", 0, { scope: "two\nlines" }))).toThrow("one line");
     expect(() => appendEvent(cfg, receipt("r-x", 0, { scope: "x".repeat(121) }))).toThrow("one line");
-    expect(() => appendEvent(cfg, receipt("r-x", 0, { predictedHumanPrompts: 0 }))).toThrow("predicted human prompts");
+    expect(() => appendEvent(cfg, receipt("r-x", 0, { predictedHumanPrompts: -1 }))).toThrow("predicted human prompts");
+    expect(() => appendEvent(cfg, receipt("r-y", 0, { predictedHumanPrompts: 0 }))).not.toThrow(); // agent hand-offs
     expect(() => appendEvent(cfg, receipt("bad id", 0))).toThrow("id-like");
   });
 
@@ -183,7 +189,7 @@ describe("receipts", () => {
       let states = readReceipts(cfg);
       expect(states.get("r-a")!.closed?.actual?.wallEngaged).toBe(min(4));
       const st = states.get("r-a")!;
-      const next = { ...st, receipt: { ...st.receipt, issuedAt: T0 + min(1) } };
+      const next = { ...st, windowStart: T0 + min(1) };
       const actual = remeasure(store, cfg, next, [next], T0 + min(40));
       appendEvent(cfg, { t: "amend", id: "r-a", at: T0 + min(40), from: T0 + min(1), actual });
       states = readReceipts(cfg);
@@ -241,7 +247,7 @@ describe("receipts", () => {
       closeAt("r-a", min(30), "paused");
       appendEvent(cfg, { t: "resume", id: "r-a", at: T0 + min(110), sessionId: "s2" });
       closeAt("r-a", min(110) + sec(30));
-      const sus = suspicious(cfg, readReceipts(cfg).values());
+      const sus = suspicious(store, cfg, readReceipts(cfg).values());
       expect(sus.map((x) => x.problem)).toEqual([expect.stringContaining("resuming")]);
       expect(sus[0]!.fix).toContain("amend r-a --from");
     });
@@ -251,9 +257,9 @@ describe("receipts", () => {
     const base = receipt("r-a", 0); // baseline P50 10m, P80 30m, guess 20m
 
     test("composed from the baseline and coded adjustments, never typed", () => {
-      expect(composeFinal(base, "p50", [])).toEqual({ basis: "p50", final: min(10), worst: min(30) });
-      expect(composeFinal(base, "p50", [{ code: "build", ms: min(15) }, { code: "known-fix", ms: -min(3) }])).toEqual({ basis: "p50", final: min(22), worst: min(42) });
-      expect(composeFinal(base, "p80", [])).toEqual({ basis: "p80", final: min(30), worst: min(30) });
+      expect(composeFinal(base, "p50", [])).toEqual({ basis: "p50", final: min(10), bound: min(30) });
+      expect(composeFinal(base, "p50", [{ code: "build", ms: min(15) }])).toEqual({ basis: "p50", final: min(25), bound: min(45) });
+      expect(composeFinal(base, "p80", [])).toEqual({ basis: "p80", final: min(30), bound: min(30) });
       expect(composeFinal(base, "p50", [{ code: "small-change", ms: -min(30) }]).final).toBe(min(1)); // floor
       expect(composeFinal({ ...base, baseline: null }, "p50", []).basis).toBe("guess");
     });
@@ -286,8 +292,7 @@ describe("receipts", () => {
       expect(t.worse).toBe(1);
       expect(t.guessFactor).toBeGreaterThan(1);
       const [ci] = scoreAdjustments(states.values());
-      expect(ci).toMatchObject({ code: "ci", n: 1 });
-      expect(ci!.final).toBeGreaterThan(ci!.baseline);
+      expect(ci).toEqual({ code: "ci", n: 1 }); // counted, not scored below MIN_CODE_N uses
     });
   });
 });

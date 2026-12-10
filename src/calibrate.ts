@@ -2,9 +2,9 @@ import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { backtest, ESTIMATORS } from "./backtest.ts";
 import { loadUnits } from "./baseline.ts";
-import type { Config } from "./config.ts";
 import { ingest, listTranscripts } from "./ingest.ts";
 import { classify, parseRules, type Ruleset } from "./rules/engine.ts";
+import { loadRules, type Config } from "./config.ts";
 import { Store } from "./store/db.ts";
 import { promptText, skipLine } from "./transcript/normalize.ts";
 
@@ -74,7 +74,7 @@ function scoreStore(store: Store) {
  * `<home>/candidate/`.
  */
 export function rulesDiff(cfg: Config, store: Store, current: Ruleset, candidatePath: string): RulesDiff {
-  const candidate = parseRules(readFileSync(candidatePath, "utf8"));
+  const candidate = loadRules({ rulesPath: candidatePath, home: cfg.home }); // keeps the local peer patterns
   ingest(store, cfg, undefined, current);
   const candHome = join(cfg.home, "candidate");
   const cand = new Store(candHome);

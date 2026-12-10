@@ -28,7 +28,7 @@ Team: 9m elapsed, effort 17m (8.6m lead + 8m sub-tasks), parallelism 1.8.
 | Mythos window | 1.3m | 0 | 1 (the hand-off) |
 | Mythos after close | 1.9m | 8.4m | 6 |
 
-The windows caught the work: outside them is 0.3m before claims and 2.9m after closes, spread over 9 peer messages (reports, questions about the claim, wrapup). The Pressable base-class change happened inside D1, so it counts toward D1 rather than A. That's correct, because it was D1 work. The lead lost 1.3m by opening its receipt after starting the inventory.
+The windows caught the work: outside them is 0.3m before claims and 4.4m after closes (2.9m for the workers plus 1.5m for the lead's wrapup; correction from WP-Neon's review), spread over 9 peer messages (reports, questions about the claim, wrapup). The Pressable base-class change happened inside D1, so it counts toward D1 rather than A. That's correct, because it was D1 work. The lead lost 1.3m by opening its receipt after starting the inventory.
 
 ## Findings
 
@@ -45,3 +45,5 @@ The windows caught the work: outside them is 0.3m before claims and 2.9m after c
 - `score` reports median parallelism for team receipts.
 - `browser`/`test-suite`/`build` help text: only for waits known to take minutes.
 - Later: tell peer messages apart from human prompts in the clocks (counted as delegation for workers).
+
+_Corrections after review (2026-12-10): with the lead's 1.3m before its receipt, 6.0m of 22.6m team task time (27%) sat outside receipt windows; windows now start at the triggering prompt. Dividing the solo baseline by this run's parallelism would use the outcome to make the forecast (WP-Review): no `parallel` code; team elapsed is forecast from the lead's baseline and the planned critical path._
