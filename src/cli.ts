@@ -576,6 +576,13 @@ try {
         console.log(`  baseline P80: covered ${Number.isFinite(s.p80.coverage) ? `${Math.round(s.p80.coverage * s.p80.n)}/${s.p80.n}` : "–"}, median width ×${Number.isFinite(s.p80.width) ? s.p80.width.toFixed(1) : "–"} the actual`);
         console.log(`  prompts: median off by ${Number.isFinite(s.prompts.medAbsErr) ? s.prompts.medAbsErr : "–"}, exact ${s.prompts.exact}/${s.prompts.n}`);
       }
+      // Team runs: closed done parents with sub-tasks; parallelism is a retrospective diagnostic, not an estimator.
+      const teams = all.filter((p) => !p.receipt.parent && p.closed?.status === "done" && p.closed.actual && all.some((c) => c.receipt.parent === p.receipt.id))
+        .map((p) => { const kids = all.filter((c) => c.receipt.parent === p.receipt.id); return rollUp(p.closed!.actual!, kids.map((c) => c.closed?.actual ?? null), clockFlag ?? p.receipt.clock); });
+      if (teams.length) {
+        const med = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor((xs.length - 1) / 2)]!;
+        console.log(`\n${teams.length} team run${teams.length > 1 ? "s" : ""}: median parallelism ${med(teams.map((t) => t.parallelism)).toFixed(1)}, elapsed ${fmt(med(teams.map((t) => t.elapsed)))}, effort ${fmt(med(teams.map((t) => t.total)))}${teams.some((t) => t.unmeasured) ? `; ${teams.reduce((n, t) => n + t.unmeasured, 0)} sub-task(s) unmeasured` : ""}`);
+      }
       const adj = scoreAdjustments(all, clockFlag);
       if (adj.length) {
         console.log(`\nadjustment codes (scored from n ${MIN_CODE_N}):`);
