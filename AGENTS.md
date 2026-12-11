@@ -2,7 +2,7 @@
 
 Plugin (Claude Code first, portable to other agent harnesses) that helps agents make evidence-based estimates. Agents log estimate vs. actual (wall time, active time, tokens, parallelism, waiting) per task type. Future estimates are grounded in that history instead of a prompt.
 
-**Status:** pilot P3 built plus corrections, computed finals, review fixes, planned receipts and team accounting, self-claimed parts, planned-by-default estimates, peer wait, serial slots, `npx wallpace` setup (0.4.6, 2026-12-10). Collecting receipts (solo and team runs) for ~2 weeks → Gate 2. Gate 1 results: `_docs/research/gate1-backtest.md`. Plan: `_docs/plans/design-v1.md`.
+**Status:** pilot P3 built plus corrections, computed finals, review fixes, planned receipts and team accounting, self-claimed parts, planned-by-default estimates, peer wait, serial slots, `npx wallpace` setup, skill evals (0.5.0, 2026-12-11). Collecting receipts (solo and team runs) for ~2 weeks → Gate 2. Gate 1 results: `_docs/research/gate1-backtest.md`. Plan: `_docs/plans/design-v1.md`.
 
 ## Layout
 

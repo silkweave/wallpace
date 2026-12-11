@@ -1,6 +1,6 @@
 {
   "name": "wallpace",
-  "version": "0.4.6",
+  "version": "0.5.0",
   "description": "Evidence-based time estimates for coding agents, grounded in your own session history",
   "keywords": [
     "claude-code",
