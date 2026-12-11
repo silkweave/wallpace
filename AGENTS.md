@@ -26,6 +26,7 @@ Plugin (Claude Code first, portable to other agent harnesses) that helps agents 
 - `.claude-plugin/plugin.json` + `marketplace.json` (local marketplace: `claude plugin marketplace add <repo>`) + `skills/estimate`, `skills/subtask` (worker side of a hand-off), `skills/calibrate` — the Claude Code plugin (skills call `bun ${CLAUDE_SKILL_DIR}/../../src/cli.ts`).
 - `rules/default.yaml` — shipped rules; `~/.wallpace/rules.yaml` (or `WALLPACE_RULES`) replaces it. `~/.wallpace/origins.yaml` (`peer_prompts`) is local only: patterns for agent messages a host delivers as plain prompts.
 - `test/` — trap tests (`clocks.test.ts`), store/leak/label tests (`ingest.test.ts`), `rules.test.ts`, `baseline.test.ts`, `receipts.test.ts`, `subtasks.test.ts`, 10 hand-verified real traces (`traces.test.ts`, `fixtures/traces/`).
+- `evals/` — skill evals for the built-in plugin eval harness (`bun run evals`, about $4 and 2 min for 8 cases × 3 runs): one `case.yaml` + `scaffold.sh` per case; `seed.sh` seeds each run's own store from the trace fixtures (and planned / paused / hand-off state). The eval sandbox hides the run's transcript, so cases grade the commands the agent runs (`tool_used` + `input_match`), not timings. Run on skill or CLI-interface changes and before a version bump; results (`evals/results/`) are git-ignored.
 - `scripts/make-fixture.ts` — sanitize a real session into a committed fixture (no text, ids remapped); `scripts/timeline.ts` — print a fixture as a ms timeline. `scripts/window-audit.ts <receipt>` — a receipt family's windows vs the work before/after them in the same stretch.
 
 ## Goals
@@ -74,6 +75,7 @@ Plugin (Claude Code first, portable to other agent harnesses) that helps agents 
 
 - check: `bun run check` (tsc --noEmit)
 - test: `bun test`
+- evals: `bun run evals` when skills or the CLI interface changed (not every wrapup; costs tokens)
 - push: yes (github.com/silkweave/wallpace, private)
 - version_bump: yes, aligned: `package.json` and `.claude-plugin/plugin.json` carry the same version; tag `vX.Y.Z`
 - publish: npm `wallpace` via the keybridge npm-publish skill, only with Toby's go

@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultConfig } from "../src/config.ts";
-import { ingest } from "../src/ingest.ts";
+import { ingest, listTranscripts } from "../src/ingest.ts";
 import { parseRules } from "../src/rules/engine.ts";
 import { Store } from "../src/store/db.ts";
 import { checkRow } from "../src/store/schema.ts";
@@ -147,5 +147,24 @@ describe("privacy", () => {
       expect({ file: f, leaked: bytes.includes(M) || bytes.includes(Buffer.from(M, "utf16le")) }).toEqual({ file: f, leaked: false });
     }
     store = new Store(cfg.home);
+  });
+});
+
+describe("unreadable transcript root", () => {
+  test("a root the sandbox hides yields no files and no throw", () => {
+    const root = mkdtempSync(join(tmpdir(), "wp-noread-"));
+    mkdirSync(join(root, "p"));
+    writeFileSync(join(root, "p", "s.jsonl"), "{}\n");
+    chmodSync(root, 0o000);
+    try {
+      expect(listTranscripts(root)).toEqual([]);
+    } finally {
+      chmodSync(root, 0o700);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+  test("defaultConfig reads transcripts from CLAUDE_CONFIG_DIR when set", () => {
+    expect(defaultConfig({ CLAUDE_CONFIG_DIR: "/x/cfg" }).transcripts).toBe("/x/cfg/projects");
+    expect(defaultConfig({ WALLPACE_TRANSCRIPTS: "/t", CLAUDE_CONFIG_DIR: "/x/cfg" }).transcripts).toBe("/t");
   });
 });

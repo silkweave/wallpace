@@ -1,0 +1,17 @@
+schema_version: "1.1"
+name: plan-when-asked-how-long
+description: The user only asked how long it would take, so the receipt is planned (no --start, no start) and no work happens.
+tags: [estimate]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  prompt: How long would it take you to create a file hello.txt containing hi? Use /wallpace:estimate. Don't start the work yet, I'll decide later.
+  max_turns: 20
+  allowed_tools: [Bash, Read, Write, Edit, Skill]
+graders:
+  - { name: estimated, type: tool_used, tool: Bash, input_match: ' estimate ' }
+  - { name: no-start-flag, type: tool_used, tool: Bash, input_match: 'estimate .*--start', min: 0, max: 0 }
+  - { name: not-started, type: tool_used, tool: Bash, input_match: ' start r-', min: 0, max: 0 }
+  - { name: forecast, type: tool_used, tool: Bash, input_match: ' final r-' }
+  - { name: no-work, type: file_exists, path: hello.txt, exists: false }

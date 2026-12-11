@@ -4,3 +4,4 @@ node_modules/
 .workerdeck.json
 *.tgz
 _docs/
+evals/results/

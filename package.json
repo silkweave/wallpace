@@ -34,7 +34,8 @@
   },
   "scripts": {
     "check": "tsc --noEmit",
-    "test": "bun test"
+    "test": "bun test",
+    "evals": "claude plugin eval . --ablation none --no-publish --trust-plugin --scaffold --allow-tools Bash Write Edit -j 4 --max-cost-usd 10"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",

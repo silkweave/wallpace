@@ -17,13 +17,23 @@ export interface TranscriptFile { path: string; agentId: string | null }
 /** Main transcripts (`<project>/<session>.jsonl`) and sub-agent transcripts (`<project>/<session>/subagents/agent-<id>.jsonl`). */
 export function listTranscripts(root: string): TranscriptFile[] {
   const files: TranscriptFile[] = [];
-  for (const rel of new Glob("*/*.jsonl").scanSync(root)) files.push({ path: join(root, rel), agentId: null });
-  for (const rel of new Glob("*/*/subagents/agent-*.jsonl").scanSync(root)) {
-    const path = join(root, rel);
-    files.push({ path, agentId: SUBAGENT_FILE.exec(path)?.[1] ?? null });
+  try {
+    for (const rel of new Glob("*/*.jsonl").scanSync(root)) files.push({ path: join(root, rel), agentId: null });
+    for (const rel of new Glob("*/*/subagents/agent-*.jsonl").scanSync(root)) {
+      const path = join(root, rel);
+      files.push({ path, agentId: SUBAGENT_FILE.exec(path)?.[1] ?? null });
+    }
+  } catch (e) {
+    // A sandbox may hide the transcript root: keep working from the existing index, unmeasured.
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code !== "EPERM" && code !== "EACCES") throw e;
+    if (!warnedUnreadable) console.error("wallpace: transcripts are not readable here (permission denied): using the existing index; time in this session is not measured.");
+    warnedUnreadable = true;
+    return [];
   }
   return files;
 }
+let warnedUnreadable = false;
 
 function readRange(path: string, start: number, end: number): Uint8Array {
   const buf = new Uint8Array(end - start);

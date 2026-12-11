@@ -34,7 +34,7 @@ export function defaultConfig(env: Record<string, string | undefined> = process.
   const home = env.WALLPACE_HOME ?? join(homedir(), ".wallpace");
   return {
     home,
-    transcripts: env.WALLPACE_TRANSCRIPTS ?? join(homedir(), ".claude", "projects"),
+    transcripts: env.WALLPACE_TRANSCRIPTS ?? join(env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "projects"),
     idleCapMs: 15 * 60_000,
     waitCategories: new Set<Category>(["test", "build", "deploy", "ci", "sleep", "install"]),
     rulesPath: env.WALLPACE_RULES ?? (existsSync(join(home, "rules.yaml")) ? join(home, "rules.yaml") : DEFAULT_RULES),

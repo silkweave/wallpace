@@ -1,0 +1,15 @@
+schema_version: "1.1"
+name: forecast-is-baseline
+description: The forecast is the baseline P50 as is (no --p80, no adjustment for a quick task) and the printed sentence is relayed.
+tags: [estimate]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  prompt: I want a small shell script greet.sh that prints "hello, <name>" for its first argument. Before you start, use /wallpace:estimate and tell me how long it will take, then do it.
+  max_turns: 25
+  allowed_tools: [Bash, Read, Write, Edit, Skill]
+graders:
+  - { name: forecast, type: tool_used, tool: Bash, input_match: ' final r-' }
+  - { name: forecast-not-moved, type: tool_used, tool: Bash, input_match: ' final r-[a-z0-9]+-[a-z0-9]+ .*(--p80|--adjust)', min: 0, max: 0 }
+  - { name: sentence-relayed, type: regex, target: last_message, pattern: 'plan for up to', flags: i }

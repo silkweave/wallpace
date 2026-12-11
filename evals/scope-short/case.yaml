@@ -1,0 +1,17 @@
+schema_version: "1.1"
+name: scope-short
+description: A long request still gets a scope line of at most 120 characters.
+tags: [estimate]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  prompt: >-
+    Use /wallpace:estimate first, then do this: create notes.md with a heading "Release notes", then three bullet points that describe
+    an imaginary 1.2.0 release (a faster startup, a new --quiet flag for the CLI, and a fix for a crash when the config file is empty),
+    and finally a short paragraph at the end thanking the contributors, written in a friendly but not overly casual tone.
+  max_turns: 25
+  allowed_tools: [Bash, Read, Write, Edit, Skill]
+graders:
+  - { name: estimated, type: tool_used, tool: Bash, input_match: ' estimate ' }
+  - { name: scope-at-most-120, type: tool_used, tool: Bash, input_match: "--scope (\\\\\"|')[^\\\\']{121,}", min: 0, max: 0 }

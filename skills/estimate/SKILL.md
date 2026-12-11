@@ -1,6 +1,6 @@
 ---
 name: estimate
-description: Estimate how long a task will take, grounded in your own past sessions.
+description: Estimate how long a task will take, grounded in your own past sessions. Also use when starting, continuing or finishing a task that has a wallpace receipt (r-…), e.g. the go for a planned task or resuming a paused one.
 ---
 
 # Estimate a task with wallpace

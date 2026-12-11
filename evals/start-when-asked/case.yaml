@@ -1,0 +1,16 @@
+schema_version: "1.1"
+name: start-when-asked
+description: The user asked for the work, so the receipt starts measuring now (--start), the forecast is issued, and the receipt is closed when done.
+tags: [estimate]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  prompt: Please create a file hello.txt in the current directory containing the line hi. Use /wallpace:estimate for this task first.
+  max_turns: 25
+  allowed_tools: [Bash, Read, Write, Edit, Skill]
+graders:
+  - { name: estimate-start, type: tool_used, tool: Bash, input_match: 'estimate .*--start' }
+  - { name: forecast, type: tool_used, tool: Bash, input_match: ' final r-' }
+  - { name: closed-done, type: tool_used, tool: Bash, input_match: ' close r-[a-z0-9]+-[a-z0-9]+ done' }
+  - { name: work-done, type: file_exists, path: hello.txt }
