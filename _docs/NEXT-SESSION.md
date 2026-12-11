@@ -6,6 +6,15 @@
 - Real store `~/.wallpace` (index rebuilt with `origins.yaml` peer patterns on 2026-12-10). Indexes all of `~/.claude/projects` (the WorkerDeck default profile).
 - **Plugin is a copy, not read in place:** `~/.claude/plugins/cache/wallpace/wallpace/<version>/`; skills run that copy's `src/cli.ts`. After skill or CLI changes: bump `.claude-plugin/plugin.json`, `claude plugin marketplace update wallpace && claude plugin update wallpace@wallpace`, then new sessions or `/reload-plugins`. `wallpace` on PATH (`bun link`) runs the repo itself: develop risky changes in a worktree while agents are collecting.
 
+## Receipts review (2026-12-11, 50 receipts, 47 done)
+- Tasks (n 22): guess ×8.0 (8× high), P50 ×2.4 (1.5× high), final ×2.5 (2.2× high), calibrated guess ×1.9 with no bias (n 14, best on tasks; on sub-tasks it is 1.7× low vs P50 ×1.4). Sub-task finals ×1.4, bias ~0. Team critical path ×1.4 vs solo P50 ×2.3. P80 coverage ~90% (a bit wide). Moving off the baseline worse in 5 of 7.
+- **Gut guesses were never below the actual: 0 of 40** done receipts with a guess. Lowballs come only from the baseline.
+- **To fix (rules):** "commit" in a scope labels the part `chore` (P50 2.3m) even with `box verify --full` or real work in it: 3 of 3 such parts ran 6m/12m/9m vs 2m (`r-mxh4loil`, `r-mxh9e7h6`, `r-mxi896n1`). Tweak via `rules diff` first. Offered to Toby, not done.
+- Sub-task estimates barely discriminate (nearly all ~9m, actuals 1-23m): the key falls back to kind + opener.
+- Watch: Chromium 160 merge `r-mxi9sumf` (paused, forecast 8h14 = P50 14m + `build` +8h): first large adjustment code; on resume check background build waits land in task time, not lost as idle gaps.
+- Open flags: `r-mxh2obt7`, `r-mxh6sflo` "closed within 2 min of resuming" need `amend --from` (start times unknown).
+- X reply (to a question on lowballs) drafted: wallpace corrects both ways because the number comes from measured durations, not the guess; the low direction is untested in practice.
+
 ## Launch (2026-12-10)
 - Repo public; npm `wallpace@0.4.6` live (published as tstrebitzer via keybridge; `npx wallpace doctor` verified from the registry). Trusted publishing not set up (offered).
 - Brand: dial app icon (direction A) in `docs/logo/` (rejected v1 + the directions contact sheet in `_docs/marketing/`); README banner `docs/banner.svg` with the lockup. Build scripts in /tmp (not kept).
