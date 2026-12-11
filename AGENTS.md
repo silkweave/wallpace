@@ -9,7 +9,7 @@ Plugin (Claude Code first, portable to other agent harnesses) that helps agents 
 - `README.md` — the public README (quick start, how it works, CLI). `LICENSE` (MIT).
 - `bin/wallpace.mjs` — the npm entry (`npx wallpace`): a Node launcher that checks for Bun and runs `src/cli.ts` (no arguments = `setup`).
 - `docs/` — public-facing documentation only.
-- `_docs/` — internal maintenance docs: `NEXT-SESSION.md`, spikes, plans, research notes. `_docs/marketing/` (git-ignored, local only): video, Reddit kit, rejected logo drafts.
+- `_docs/` — internal maintenance docs, git-ignored (local only, since 2026-12-11; older versions remain in git history): `NEXT-SESSION.md`, spikes, plans, research notes, `marketing/` (video, Reddit kit, rejected logo drafts).
   - `_docs/plans/design-v1.md` — **the approved plan** (v0 kept for history).
   - `_docs/research/` — `prior-art.md`, `capture-spike.md`, `gate1-backtest.md`.
   - `_docs/reviews/` — adversarial reviews of v0 and the response.
